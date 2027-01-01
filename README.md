@@ -4,6 +4,10 @@ Android-приложение для планирования и записи т�
 
 ## Установка на Android
 
+В [Releases](https://github.com/aaevgeny/powernation/releases) откройте верхнюю публикацию «Танкер · Android» и скачайте **Tanker.apk** из Assets. Распаковывать файл не нужно. После успешной сборки из `main` GitHub Actions публикует отдельный предварительный релиз с номером запуска и попытки.
+
+### Альтернативная загрузка через Actions
+
 В [GitHub Actions](https://github.com/aaevgeny/powernation/actions/workflows/android.yml) выберите успешный запуск Tanker APK. Скачайте архив `tanker-debug` в разделе Artifacts, распакуйте и откройте `app-debug.apk` на телефоне с Android 6 или новее. Для повторной сборки выберите Run workflow → main. Для установки поверх существующей версии нужна та же подпись. Облачные debug-сборки могут иметь разные ключи. Удаление приложения удаляет локальные записи.
 
 ## Как пользоваться

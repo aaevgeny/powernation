@@ -34,3 +34,26 @@ jobs:
           name: tanker-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  publish:
+    needs: apk
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tanker-debug
+          path: apk
+      - name: Publish installable APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="android-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          mv apk/app-debug.apk Tanker.apk
+          gh release create "$tag" Tanker.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Танкер · Android №${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
+            --notes "Скачайте Tanker.apk для Android 6 и новее. Тестовая сборка с debug-подписью. Ключ может отличаться от предыдущей сборки. Удаление приложения стирает локальные данные. Исходный коммит — $GITHUB_SHA."
