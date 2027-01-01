@@ -18,8 +18,6 @@ button:active{transform:scale(.96)}button:focus-visible{outline:2px solid var(--
 .week{position:relative;display:flex;overflow:auto;scrollbar-width:none;margin:16px -4px 0}
 .week button{flex:1;padding:8px 0;font-weight:600}.week small{font-size:.8125rem;color:inherit;margin-bottom:4px}
 .week [aria-pressed=true],.primary{background:var(--lime);color:#080908}
-.dial{width:clamp(148px,26dvh,224px);max-width:100%;margin:16px auto;position:relative;text-align:center}
-.dial svg{width:100%;display:block}.center{position:absolute;inset:0;display:grid;align-content:center}
 strong{font-size:clamp(1.75rem,5dvh,2.75rem);letter-spacing:-.04em}
 .link{color:var(--accent);font-size:.9375rem}
 section,dialog{background:var(--panel);border-radius:24px;padding:4px 16px}
@@ -40,7 +38,7 @@ label{display:block;margin:12px 0}main>p{margin:16px 0}dialog p{margin:20px 0}
 @media(min-width:500px){article{height:min(900px,96dvh);margin:2dvh auto;border-radius:36px;overflow:hidden}}
 @media(max-width:350px){main{padding:12px}h1{font-size:1.5rem}header svg{width:28px}time{font-size:.8125rem}section{padding:0 12px}}
 @media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f4f4f7;--panel:white;--fg:#111213;--soft:#55565c;--line:#e4e5e9;--accent:#405400}body{background:#dadbe0}}
-@media(prefers-reduced-motion:no-preference){.dial,dialog[open]{animation:enter .24s ease-out}@keyframes enter{from{opacity:.4;transform:translateY(8px)}}}
+@media(prefers-reduced-motion:no-preference){#rest:not(:empty),dialog[open]{animation:enter .24s ease-out}@keyframes enter{from{opacity:.4;transform:translateY(8px)}}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 #splash{position:fixed;inset:0;margin:auto;background:#080908;width:min(460px,100%);height:100dvh;border-radius:0;max-height:none;max-width:none;padding:0}
 #splash[open]{display:grid;place-items:center}
@@ -69,12 +67,22 @@ dialog section>*{border:0}
 dialog section button{width:52px;justify-content:center;background:var(--panel);border-radius:24px}
 dialog .primary{position:sticky;bottom:0}
 .ship{width:128px;margin:16px auto}
+main>section,main>header,main>.row{margin-bottom:12px}
+dialog>button:not(.primary),dialog select,dialog .row button{background:var(--line);padding:10px 14px;margin:4px 0}
+dialog>button:not(.primary){width:100%}
+dialog section>b{color:var(--lime)}
+dialog>small{margin-top:12px}
+#rest:not(:empty){display:flex;align-items:center;gap:6px;margin:8px 12px 0;padding:8px;background:#231c11;border:1px solid #48381f;border-radius:22px;color:#ffb547}
+#rest button{background:#413322;font-size:18px;width:48px;padding:0}
+#rest div{flex:1;text-align:center;font: bold 24px monospace}
+#rest time{font:inherit;color:inherit}#rest small{font:13px sans-serif;color:inherit}
+#rest progress{display:block;width:100%;height:5px;accent-color:#ffb547}
 </style>
-<article><main></main><footer></footer><nav aria-label="Разделы"></nav></article>
+<article><aside id="rest"></aside><main></main><footer></footer><nav aria-label="Разделы"></nav></article>
 <dialog></dialog>
 <dialog id="splash" aria-label="Заставка" onclick="this.close()"></dialog>
-<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 54) scale(0.7992) translate(-51 -50)"><path fill="#CCFF00" d="M9 22Q11 16 17 16H96L92 28Q90 34 84 34H5Z M22 40H80L77 48Q75 54 69 54H57L49 78Q47 84 41 84H27L37 54H17Z"/></g></svg></template>
-<template id="launchMark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 43) scale(0.46) translate(-51 -50)"><path fill="#CCFF00" d="M9 22Q11 16 17 16H96L92 28Q90 34 84 34H5Z M22 40H80L77 48Q75 54 69 54H57L49 78Q47 84 41 84H27L37 54H17Z"/></g><g transform="translate(55 55) scale(.62) translate(-54 -54)"><path fill="none" stroke="#f4f5f1" stroke-width="2.2" stroke-linecap="square" d="M17 71H25 M21 71V80 M29 80L32.5 71H34L37.5 80 M30.5 77H36 M42 71V80 M49 71V80 M42 75.5H49 M55 71V80 M62 71L57.5 75.5L62 80 M55 75.5H57.5 M74 71H68V80H74 M68 75.5H73 M80 80V71H85C89 71 89 76.5 85 76.5H80"/></g></svg></template>
+<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 54) scale(0.8532) translate(-50 -50)"><path fill="#CCFF00" d="M6 38L50 23L94 38L82 72L58 84V52L78 46L50 36L22 46L42 52V84L18 72Z M31 22V12H69V22L50 16Z"/></g></svg></template>
+<template id="launchMark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 43) scale(0.46) translate(-50 -50)"><path fill="#CCFF00" d="M6 38L50 23L94 38L82 72L58 84V52L78 46L50 36L22 46L42 52V84L18 72Z M31 22V12H69V22L50 16Z"/></g><g transform="translate(55 55) scale(.62) translate(-54 -54)"><path fill="none" stroke="#f4f5f1" stroke-width="2.2" stroke-linecap="square" d="M17 71H25 M21 71V80 M29 80L32.5 71H34L37.5 80 M30.5 77H36 M42 71V80 M49 71V80 M42 75.5H49 M55 71V80 M62 71L57.5 75.5L62 80 M55 75.5H57.5 M74 71H68V80H74 M68 75.5H73 M80 80V71H85C89 71 89 76.5 85 76.5H80"/></g></svg></template>
 <script>
 const $=q=>document.querySelector(q), main=$('main'), modal=$('dialog')
 const colors=['#ccff00','#41c9ff','#c6a0ff'], days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
@@ -96,7 +104,7 @@ function sheet(title,content){
  if(!modal.open)modal.showModal()
 }
 const weekdays=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']
-let draft,editing,once,ordinal=0,position=0
+let restFor=[],draft,editing,once,ordinal=0,position=0
 function edit(i,single=false,j=0){
  if(single){ordinal=j;index=i;position=main.scrollTop}
  editing=i;once=single
@@ -113,8 +121,8 @@ function editor(){
  const control=(r,i,k,label,delta)=>`<small>${label}</small><div class="row">${btn('−','adjust('+i+',\''+k+'\',-'+delta+')','link')}<b id="${k+i}">${fmt(r[k])}</b>${btn('+','adjust('+i+',\''+k+'\','+delta+')','link')}</div>`
  const opts=(items,current)=>items.map(x=>`<option ${current===x?'selected':''}>${safe(x)}</option>`).join('')
  const names=[...new Set([draft.name,...presets])]
- let content=once?'':`<select aria-label="Упражнение" onchange="pick(this.value)">${opts(names,draft.name)}<option value="">Своё название…</option></select>
- <select aria-label="Единицы" onchange="draft.unit=this.value;editor()">${opts(['кг','мин','с','повт.','км'],draft.unit)}</select>`
+ let content=once?'':`<small>${weekdays[day]} · каждую неделю</small><small>Упражнение</small><select aria-label="Упражнение" onchange="pick(this.value)">${opts(names,draft.name)}<option value="">Своё название…</option></select>
+ <small>Единицы</small><select aria-label="Единицы" onchange="draft.unit=this.value;editor()">${opts(['кг','мин','с','повт.','км'],draft.unit)}</select>`
  content+=draft.sets.map((r,i)=>`<section><b>Подход ${once?ordinal+1:i+1}</b>${control(r,i,'v',draft.unit,({'кг':step,'с':5,'км':.1})[draft.unit]||1)}${draft.unit==='кг'?control(r,i,'reps','Повторы',1):''}</section>`).join('')
  if(!once){
   if(draft.sets.length>1)content+=btn('Лесенка +'+fmt(increment())+' '+draft.unit,'ladder()')
@@ -123,7 +131,7 @@ function editor(){
   content+=btn('Цель +5%','increase()')
   if(plan[day][editing])content+=btn('Удалить из плана','removeExercise()')
  }else if(active.logs[index].length)content+=btn('Как в прошлом подходе','draft.sets[0]=clone(active.logs[index].at(-1));editor()')
- sheet(once?'Этот подход':weekdays[day],content+btn(once?'Записать':'Сохранить','saveDraft()','primary'))
+ sheet(once?'Этот подход':plan[day][editing]?'Изменить упражнение':'Новое упражнение',content+btn(once?'Записать':'Сохранить','saveDraft()','primary'))
 }
 function removeExercise(){
  if(confirm('Удалить упражнение из плана?')){plan[day].splice(editing,1);modal.close();render()}
@@ -163,9 +171,22 @@ function record(r){
  if(logs.some(a=>a.ordinal===ordinal))return
  const value=r||e.sets[ordinal]
  logs.push({ordinal,name:e.name,unit:e.unit,v:value.v,reps:value.reps})
- restLength=90;rest=Date.now()+90000;render()
+ restFor=[index,ordinal];restLength=90;rest=Date.now()+90000;render()
 }
-function skip(){rest=0;render()}
+function skip(){rest=0;$('#rest').replaceChildren()}
+function extend(delta){
+ rest+=delta*1000
+ restLength=Math.max(1,restLength+delta)
+ tick()
+}
+function tick(){
+ if(!rest)return
+ const left=Math.ceil((rest-Date.now())/1000)
+ if(left<=0)return skip()
+ if(tab!==3)return
+ $('#rest time').textContent=clock(left)
+ $('#rest progress').value=left/restLength
+}
 function finish(){
  const logs=active.logs.flat(),duration=clock(Math.floor((Date.now()-active.time)/1000))
  sheet('Итог занятия',`<p>Время · ${duration}</p><p>Подходы · ${logs.length} из ${sum(active.list.map(e=>e.sets.length))}</p><p>Поднято · ${tonnage(logs)}</p>`+btn('Завершить тренировку','complete()','primary'))
@@ -199,16 +220,6 @@ function historyPage(){
  const max=Math.max(.01,...data.map(a=>a[1]))
  return out+'<h2>Динамика</h2><select aria-label="График упражнения" onchange="chart=this.value;render()">'+keys.map(k=>`<option ${k===chart?'selected':''}>${safe(k)}</option>`).join('')+'</select><small>Максимум за занятие</small><div class="bars">'+data.map(([d,v])=>`<div><b>${fmt(v)}</b><i style="background:${v===max?'#ccff00':'#41c9ff'};height:${4+76*v/max}px"></i><small>${d.toLocaleDateString('ru',{day:'numeric',month:'numeric'})}</small></div>`).join('')+'</div>'
 }
-function dial(value,label,parts,ratio=1){
- let start=0
- const arcs=parts.map((n,i)=>{
-  const width=100*n/sum(parts), size=Math.max(0,width-1)
-  const circle=(color,fill)=>`<circle r="88" pathLength="100" stroke="${color}" stroke-width="14" stroke-dasharray="${size*fill} 100" stroke-dashoffset="-${start+.5}"/>`
-  start+=width
-  return circle('var(--line)',1)+circle(rest?'#ffb547':colors[i%3],Array.isArray(ratio)?ratio[i]:ratio)
- }).join('')
- return `<div class="dial"><svg viewBox="-100 -100 200 200" fill="none" aria-hidden="true"><g transform="rotate(-90)">${arcs}</g>${Array.from({length:60},(_,i)=>`<path transform="rotate(${i*6})" stroke="var(--soft)" d="M0 -76v${i%5?3:8}"/>`).join('')}</svg><div class="center"><strong>${value}</strong><small>${label}</small></div></div>`
-}
 function splash(){
  const launch=$('#splash')
  launch.innerHTML=$('#launchMark').innerHTML
@@ -235,13 +246,6 @@ function copyPlan(){
 }
 function workoutPage(){
  let html='<header>'+btn('‹ План','tab=0;render()')+btn('Завершить','finish()')+'</header>'
- if(rest){
-  const left=Math.max(0,Math.ceil((rest-Date.now())/1000))
-  const last=active.logs[index].find(r=>r.ordinal===ordinal)
-  html+='<h1>Отдых</h1>'+dial(clock(left),'осталось',[1],left/restLength)+'<div class="row">'+btn('−15 с','rest-=15000;render()','secondary')+btn('+15 с','rest+=15000;restLength+=15;render()','secondary')+'</div>'
-  if(last)html+='<p>✓ '+safe(last.name)+' · '+goal(last,last)+'</p>'+btn('Отменить подход','undo(index,ordinal)')
-  return html
- }
  html+='<h1>'+weekdays[active.day]+'</h1><p>Выполнено · '+active.logs.flat().length+' из '+sum(active.list.map(e=>e.sets.length))+'</p>'
  return html+active.list.map((e,i)=>`<section class="exercise"><h2>${safe(e.name)}</h2>${e.sets.map((r,j)=>{
   const done=active.logs[i].find(a=>a.ordinal===j)
@@ -253,14 +257,16 @@ function tap(i,j){
  index=i;ordinal=j;record()
 }
 function undo(i,j){
- if(!rest)position=main.scrollTop
+ position=main.scrollTop
  active.logs[i]=active.logs[i].filter(r=>r.ordinal!==j)
- skip()
+ if(i===restFor[0]&&j===restFor[1])skip()
+ render()
 }
 function render(){
  let html='',cta=''
  const paths=['M4 5h16v16H4zM8 3v4m8-4v4M4 10h16','M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2','M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21a8 7 0 0 1 16 0Z']
  $('nav').innerHTML=tab===3?'':['План','История','Профиль'].map((t,i)=>`<button aria-current="${tab===i}" onclick="tab=${i};render()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[i]}"/></svg>${t}</button>`).join('')
+ $('#rest').replaceChildren()
  if(!tab){
   html=weekPage()
   cta=active?btn('Продолжить · '+days[active.day],'start()','primary'):plan[day].length?btn('Начать тренировку','start()','primary'):btn('Добавить упражнение','edit(0)','primary')
@@ -268,18 +274,17 @@ function render(){
  else if(tab===2)html='<h1>Профиль</h1><div class="ship">'+$('#logo').innerHTML+'</div><section><p>Поднято за всё время</p><strong>'+tonnage(historyList.flatMap(h=>h.logs))+'</strong><p>Тренировок · '+historyList.length+'</p></section><p>Шаг блинов</p><section>'+[.5,1.25,2.5].map(x=>btn(x.toLocaleString('ru')+' кг '+(step===x?'✓':''),'step='+x+';render()','')).join('')+'</section>'+btn('Посмотреть заставку','splash()','secondary')
  else{
   html=workoutPage()
-  if(rest)cta=btn('Пропустить отдых','skip()','primary')
-  else if(active.logs.flat().length===sum(active.list.map(e=>e.sets.length)))cta=btn('Завершить тренировку','finish()','primary')
+  if(rest){
+   $('#rest').innerHTML='<div><small>Отдых</small><time></time><progress max="1"></progress></div>'+btn('−15','extend(-15)')+btn('+15','extend(15)')+'<button aria-label="Пропустить отдых" onclick="skip()">×</button>'
+   tick()
+  }
+  if(active.logs.flat().length===sum(active.list.map(e=>e.sets.length)))cta=btn('Завершить тренировку','finish()','primary')
  }
  main.innerHTML=html;$('footer').innerHTML=cta
- main.scrollTop=tab===3&&!rest?position:0
+ main.scrollTop=tab===3?position:0
 }
-setInterval(()=>{
- if(!rest)return
- const left=Math.ceil((rest-Date.now())/1000)
- if(left<=0){rest=0;if(tab===3)render()}
- else if(tab===3){$('strong').textContent=clock(left);$('.dial circle:last-child').setAttribute('stroke-dasharray',99*left/restLength+' 100')}
-},250)
+setInterval(tick,250)
+
 render()
 </script>
 </html>
