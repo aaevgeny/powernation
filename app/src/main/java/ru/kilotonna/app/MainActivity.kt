@@ -55,7 +55,7 @@ private data class Session(val id: Long, val day: Int, val startedAt: Long, val 
 
 private data class ResultRow(val session:Long,val time:Long,val end:Long,val title:String,val kind:String,val r:SetLog)
 
-private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonna.db", null, 2) {
+private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonna.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, sets INTEGER NOT NULL, reps INTEGER NOT NULL, weight REAL NOT NULL, duration INTEGER NOT NULL, distance REAL NOT NULL, rest INTEGER NOT NULL, progress REAL NOT NULL, progress_metric TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0)")
@@ -64,6 +64,7 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
         db.execSQL("CREATE INDEX idx_exercises_day ON exercises(day, position)")
         db.execSQL("CREATE INDEX idx_logs_session ON set_logs(session_id, exercise_id, set_index)")
         addTrainingData(db)
+        createSessionPlans(db)
     }
     private fun addTrainingData(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE set_logs ADD COLUMN title TEXT")
@@ -80,11 +81,12 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
         if(oldVersion<2) addTrainingData(db)
+        if(oldVersion<3) createSessionPlans(db)
     }
 
-    fun targets(e:Exercise):List<SetLog> {
+    fun targets(e:Exercise, db:SQLiteDatabase=readableDatabase):List<SetLog> {
         val result=mutableListOf<SetLog>()
-        readableDatabase.rawQuery("SELECT ordinal,reps,weight,duration,distance FROM targets WHERE exercise_id=? ORDER BY ordinal",arrayOf(e.id.toString())).use {
+        db.rawQuery("SELECT ordinal,reps,weight,duration,distance FROM targets WHERE exercise_id=? ORDER BY ordinal",arrayOf(e.id.toString())).use {
             while(it.moveToNext()) result.add(SetLog(it.getInt(0),it.getInt(1),it.getDouble(2),it.getInt(3),it.getDouble(4)))
         }
         return result.ifEmpty { List(e.sets) { SetLog(it+1,e.reps,e.weight,e.duration,e.distance) } }
@@ -127,9 +129,9 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
     }
     fun allExercises(): List<Exercise> = queryExercises(null)
     fun exercises(day: Int): List<Exercise> = queryExercises(day)
-    private fun queryExercises(day: Int?): List<Exercise> {
+    private fun queryExercises(day: Int?, db:SQLiteDatabase=readableDatabase): List<Exercise> {
         val result = mutableListOf<Exercise>()
-        val c = readableDatabase.query("exercises", null, if(day == null) null else "day=?", if(day == null) null else arrayOf(day.toString()), null, null, "position,id")
+        val c = db.query("exercises", null, if(day == null) null else "day=?", if(day == null) null else arrayOf(day.toString()), null, null, "position,id")
         c.use { while (it.moveToNext()) result.add(Exercise(it.getLong(it.getColumnIndexOrThrow("id")), it.getInt(it.getColumnIndexOrThrow("day")), it.getString(it.getColumnIndexOrThrow("name")), it.getString(it.getColumnIndexOrThrow("type")), it.getInt(it.getColumnIndexOrThrow("sets")), it.getInt(it.getColumnIndexOrThrow("reps")), it.getDouble(it.getColumnIndexOrThrow("weight")), it.getInt(it.getColumnIndexOrThrow("duration")), it.getDouble(it.getColumnIndexOrThrow("distance")), it.getInt(it.getColumnIndexOrThrow("rest")), it.getDouble(it.getColumnIndexOrThrow("progress")), it.getString(it.getColumnIndexOrThrow("progress_metric")))) }
         return result
     }
@@ -138,12 +140,72 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
         if(e.id == 0L) { v.put("position", exercises(e.day).size); return writableDatabase.insert("exercises", null, v) }
         writableDatabase.update("exercises", v, "id=?", arrayOf(e.id.toString())); return e.id
     }
-    fun deleteExercise(id: Long) { writableDatabase.delete("exercises", "id=?", arrayOf(id.toString())) }
-    fun startSession(day: Int): Long {
-        val today = SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
-        val c = readableDatabase.rawQuery("SELECT s.id FROM sessions s WHERE s.day=? AND s.finished_at=0 AND date(s.started_at/1000,'unixepoch','localtime')=? ORDER BY s.id DESC LIMIT 1", arrayOf(day.toString(), today))
-        c.use { if(it.moveToFirst()) return it.getLong(0) }
-        return writableDatabase.insert("sessions", null, ContentValues().apply { put("day",day);put("started_at",System.currentTimeMillis()) })
+    private fun createSessionPlans(db:SQLiteDatabase) {
+        db.execSQL("DROP TRIGGER IF EXISTS snapshot")
+        db.execSQL("""CREATE TABLE session_targets(
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            exercise_id INTEGER NOT NULL, position INTEGER NOT NULL, title TEXT NOT NULL,
+            kind TEXT NOT NULL, rest INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+            reps INTEGER NOT NULL, weight REAL NOT NULL, duration INTEGER NOT NULL, distance REAL NOT NULL,
+            PRIMARY KEY(session_id,exercise_id,ordinal))""")
+        db.execSQL("DELETE FROM set_logs WHERE id NOT IN (SELECT MAX(id) FROM set_logs GROUP BY session_id,exercise_id,set_index)")
+        db.execSQL("CREATE UNIQUE INDEX one_log_per_set ON set_logs(session_id,exercise_id,set_index)")
+        db.execSQL("CREATE INDEX session_history ON sessions(started_at)")
+        db.rawQuery("SELECT id,day FROM sessions WHERE finished_at=0",null).use {
+            while(it.moveToNext()) freeze(db,it.getLong(0),it.getInt(1))
+        }
+    }
+
+    private fun freeze(db:SQLiteDatabase,session:Long,day:Int) {
+        queryExercises(day,db).forEachIndexed { pos,e ->
+            targets(e,db).forEach { r ->
+                db.execSQL("INSERT INTO session_targets VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    arrayOf<Any>(session,e.id,pos,e.name,e.type,e.rest,r.setIndex,r.reps,r.weight,r.duration,r.distance))
+            }
+        }
+    }
+
+    fun workout(session:Long):List<Pair<Exercise,List<SetLog>>> {
+        val groups=linkedMapOf<Long,Pair<Exercise,MutableList<SetLog>>>()
+        readableDatabase.rawQuery("""SELECT exercise_id,title,kind,rest,ordinal,reps,weight,duration,distance
+            FROM session_targets WHERE session_id=? ORDER BY position,ordinal""",arrayOf(session.toString())).use { c ->
+            while(c.moveToNext()) {
+                val id=c.getLong(0)
+                val entry=groups.getOrPut(id) {
+                    Exercise(id,0,c.getString(1),c.getString(2),0,0,0.0,0,0.0,c.getInt(3),0.0,"") to mutableListOf<SetLog>()
+                }
+                entry.second.add(SetLog(c.getInt(4),c.getInt(5),c.getDouble(6),c.getInt(7),c.getDouble(8)))
+            }
+        }
+        return groups.values.map { (e,sets)-> e.copy(sets=sets.size) to sets }
+    }
+
+    fun copyDay(from:Int,to:Int) {
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            exercises(from).forEach { e -> savePlan(e.copy(id=0,day=to),targets(e)) }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun deleteExercise(id:Long) {
+        // Keep the referenced row for older logs. Only 0..6 are weekly templates.
+        writableDatabase.execSQL("UPDATE exercises SET day=-1 WHERE id=?",arrayOf<Any>(id))
+    }
+
+    fun startSession(day:Int):Long {
+        activeSession(day)?.let { return it }
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val session=db.insertOrThrow("sessions",null,ContentValues().apply {
+                put("day",day);put("started_at",System.currentTimeMillis())
+            })
+            freeze(db,session,day)
+            db.setTransactionSuccessful()
+            return session
+        } finally { db.endTransaction() }
     }
     fun activeSession(day: Int): Long? {
         val c = readableDatabase.rawQuery("SELECT id FROM sessions WHERE day=? AND finished_at=0 ORDER BY id DESC LIMIT 1", arrayOf(day.toString()))
@@ -153,10 +215,18 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
         val out=mutableListOf<SetLog>(); val c=readableDatabase.rawQuery("SELECT set_index,reps,weight,duration,distance FROM set_logs WHERE session_id=? AND exercise_id=? ORDER BY set_index", arrayOf(sessionId.toString(), exerciseId.toString()))
         c.use { while(it.moveToNext()) out.add(SetLog(it.getInt(0),it.getInt(1),it.getDouble(2),it.getInt(3),it.getDouble(4))) }; return out
     }
-    fun record(session: Long, exercise: Long, set: Int, reps: Int, weight: Double, duration: Int, distance: Double) {
-        writableDatabase.insert("set_logs",null,ContentValues().apply { put("session_id",session);put("exercise_id",exercise);put("set_index",set);put("reps",reps);put("weight",weight);put("duration",duration);put("distance",distance);put("logged_at",System.currentTimeMillis()) })
+    fun record(session:Long,e:Exercise,set:Int,reps:Int,weight:Double,duration:Int,distance:Double) {
+        writableDatabase.insertOrThrow("set_logs",null,ContentValues().apply {
+            put("session_id",session);put("exercise_id",e.id);put("set_index",set)
+            put("title",e.name);put("kind",e.type)
+            put("reps",reps);put("weight",weight);put("duration",duration);put("distance",distance)
+            put("logged_at",System.currentTimeMillis())
+        })
     }
-    fun undoLast(session: Long, exercise: Long) { writableDatabase.delete("set_logs", "id=(SELECT id FROM set_logs WHERE session_id=? AND exercise_id=? ORDER BY set_index DESC LIMIT 1)", arrayOf(session.toString(),exercise.toString())) }
+    fun undo(session:Long,exercise:Long,ordinal:Int) {
+        writableDatabase.delete("set_logs","session_id=? AND exercise_id=? AND set_index=?",
+            arrayOf(session.toString(),exercise.toString(),ordinal.toString()))
+    }
     fun finish(session: Long) { writableDatabase.update("sessions", ContentValues().apply { put("finished_at",System.currentTimeMillis()) }, "id=?", arrayOf(session.toString())) }
     fun history(): List<Session> {
         val out=mutableListOf<Session>(); val c=readableDatabase.rawQuery("SELECT id,day,started_at,finished_at FROM sessions ORDER BY started_at DESC",null)
@@ -188,12 +258,12 @@ class MainActivity : Activity() {
         db=TrainingDb(this); selectedDay=(savedInstanceState?.getInt("day") ?: intent.getIntExtra("day",weekdayIndex())).coerceIn(0,6)
         selectedSession=savedInstanceState?.getLong("session")?.takeIf { it>0 }
         currentTab=savedInstanceState?.getString("tab") ?: "week"
-        focusId=savedInstanceState?.getLong("focus") ?: 0L
+        workoutScroll=savedInstanceState?.getInt("position") ?: 0
         db.seed(selectedDay); buildShell(); render() }
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong("session",selectedSession ?: 0L)
-        outState.putLong("focus",focusId)
+        outState.putInt("position",if(timerView==null)scroll.scrollY else workoutScroll)
         outState.putString("tab",currentTab)
         outState.putInt("day",selectedDay)
     }
@@ -205,7 +275,6 @@ class MainActivity : Activity() {
         root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setBackgroundColor(Palette.bg);fitsSystemWindows=true }
         setContentView(root)
     }
-    private var focusId = 0L
     private var summary: String? = null
     private var ring: Dial? = null
     private val compact get() = resources.configuration.screenWidthDp < 340
@@ -216,20 +285,6 @@ class MainActivity : Activity() {
             style = android.graphics.Paint.Style.STROKE
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
-            if(rest) {
-                val inset=dp(6).toFloat()
-                val rect=android.graphics.RectF(inset,inset,width-inset,height-inset)
-                pen.strokeWidth=dp(7).toFloat()
-                pen.color=Palette.line
-                val path=android.graphics.Path().apply { addRoundRect(rect,rect.height()/2,rect.height()/2,android.graphics.Path.Direction.CW) }
-                canvas.drawPath(path,pen)
-                val measure=android.graphics.PathMeasure(path,true)
-                val part=android.graphics.Path()
-                measure.getSegment(0f,measure.length*remaining.coerceIn(0f,1f),part,true)
-                pen.color=Palette.amber
-                canvas.drawPath(part,pen)
-                return
-            }
             val r = minOf(width,height)*.5f
             canvas.translate(width/2f,height/2f)
             pen.strokeWidth = r*.14f
@@ -267,10 +322,10 @@ class MainActivity : Activity() {
             setSingleLine()
         }
         if(rest) timerView=number
-        center.addView(number,if(rest)-1 else dp(size*2/3),if(rest)dp(52) else dp(size/4))
+        center.addView(number,dp(size*2/3),dp(size/4))
         center.addView(text(label,13,Palette.muted))
         frame.addView(center)
-        body.addView(frame,LinearLayout.LayoutParams(if(rest)-1 else dp(size),if(rest)dp(112) else dp(size)).apply { gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(12),0,dp(16)) })
+        body.addView(frame,LinearLayout.LayoutParams(dp(size),dp(size)).apply { gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(12),0,dp(16)) })
     }
     private fun row() = LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
     private fun share() = LinearLayout.LayoutParams(0,-2,1f)
@@ -317,117 +372,168 @@ class MainActivity : Activity() {
             root.addView(nav,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(8),0,dp(8),dp(8)) })
         }
     }
+    private val weekdays=listOf("Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье")
     private fun home() {
-        val today=weekdayIndex()
-        fun date(day:Int)=Calendar.getInstance().apply { add(Calendar.DATE,day-today) }.time
+        val plans=days.indices.map { db.exercises(it) }
+        val plan=plans[selectedDay]
+        val active=db.activeSession(selectedDay)
         val title=row()
         title.addView(android.widget.ImageView(this).apply {
             setImageResource(R.drawable.ic_tanker)
             contentDescription="Танкер"
-        },LinearLayout.LayoutParams(dp(36),dp(36)).apply { rightMargin=dp(8) })
-        title.addView(text(if(selectedDay==today)"Сегодня" else days[selectedDay],if(compact)22 else 32,Palette.text,true),share())
-        title.addView(text(SimpleDateFormat(if(compact)"d MMM" else "d MMMM",Locale("ru")).format(date(selectedDay)),15,Palette.muted))
+        },LinearLayout.LayoutParams(dp(44),dp(44)).apply { rightMargin=dp(8) })
+        title.addView(text("План недели",if(compact)23 else 30,Palette.text,true),share())
         body.addView(title)
         val week=row()
-        val strip=android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false;isFillViewport=true;addView(week) }
         days.forEachIndexed { i,d ->
             val selected=i==selectedDay
-            val item=button("$d\n${SimpleDateFormat("d",Locale.US).format(date(i))}",if(selected)Palette.lime else Palette.bg,if(selected) Palette.bg else Palette.text) {
+            val hasPlan=plans[i].isNotEmpty()
+            val item=button(d+(if(hasPlan)"\n●" else "\n–"),if(selected)Palette.lime else Palette.surface,
+                if(selected)Palette.bg else Palette.text) {
                 selectedDay=i;render()
-            }.apply { setPadding(0,dp(6),0,dp(6));isSelected=selected;setSingleLine(false);gravity=Gravity.CENTER }
-            week.addView(item,LinearLayout.LayoutParams(dp(44),-2,1f))
-            if(selected) strip.post { strip.scrollTo(max(0,item.left-(strip.width-item.width)/2),0) }
+            }.apply {
+                setPadding(0,dp(6),0,dp(6));isSelected=selected;setSingleLine(false);gravity=Gravity.CENTER
+                textSize=if(compact)13f else 15f
+                contentDescription=weekdays[i]+if(hasPlan)" · есть план" else " · без плана"
+            }
+            week.addView(item,share().apply { setMargins(dp(1),0,dp(1),0) })
         }
-        body.addView(strip,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(12) })
-        val plan=db.exercises(selectedDay)
+        body.addView(week,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(16) })
+        body.addView(text(weekdays[selectedDay],24,Palette.text,true,0,20))
+        body.addView(text("Каждую неделю"+if(selectedDay==weekdayIndex())" · сегодня" else "",15,Palette.muted,false,0,4,0,16))
+        if(active!=null) body.addView(text("Изменения плана будут действовать со следующей тренировки.",14,Palette.amber,false,0,0,0,12))
         if(plan.isEmpty()) {
-            heading("День без плана")
-            primary("Добавить упражнение"){ exerciseForm(selectedDay,null) }
-            return
-        }
-        val active=db.activeSession(selectedDay)
-        val parts=plan.map { it.sets to (active?.let { id -> db.logs(id,it.id).size } ?: it.sets).coerceAtMost(it.sets) }
-        val total=parts.sumOf { it.first }
-        dial(parts,if(active==null)"$total" else "${parts.sumOf { it.second }}/$total","подходов")
-        val bar=row()
-        bar.addView(text("Упражнения",20,Palette.text,true),share())
-        bar.addView(button("Изменить",Palette.bg,Palette.lime){editDay(selectedDay)})
-        body.addView(bar)
-        card {
-            plan.forEachIndexed { i,e ->
-                val line=row()
-                line.addView(View(this@MainActivity).apply { background=shape(tones[i%3],tones[i%3],3) },dp(6),dp(32))
-                val labels=LinearLayout(this@MainActivity).apply { orientation=LinearLayout.VERTICAL }
-                labels.addView(text(e.name,17,Palette.text,true,12,10))
-                labels.addView(text(exerciseSummary(e),14,Palette.muted,false,12,2,0,10))
-                line.addView(labels,share())
-                line.addView(text("›",24,Palette.muted))
-                line.setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity).setTitle(e.name).setItems(arrayOf("Изменить","Увеличить на ${e.progress.clean()}%")) { _,n ->
-                        if(n==0) exerciseForm(selectedDay,e) else progress(e)
+            body.addView(text("Пока нет упражнений",17,Palette.muted,false,0,12,0,12))
+            if(active!=null) body.addView(quiet("Добавить упражнение"){exerciseForm(selectedDay,null)})
+            if(plans.any { it.isNotEmpty() }) body.addView(quiet("Скопировать другой день"){
+                val options=plans.indices.filter { plans[it].isNotEmpty() }
+                AlertDialog.Builder(this).setTitle("Откуда взять план?")
+                    .setItems(options.map { weekdays[it] }.toTypedArray()){_,n->
+                        db.copyDay(options[n],selectedDay);render()
                     }.show().styleDialog()
+            })
+            if(active==null) {
+                primary("Добавить упражнение"){ exerciseForm(selectedDay,null) }
+                return
+            }
+        } else {
+            val bar=row()
+            bar.addView(text("Подходы · ${plan.sumOf { it.sets }}",17,Palette.text,true),share())
+            bar.addView(button("＋ Добавить",Palette.bg,Palette.lime){exerciseForm(selectedDay,null)})
+            body.addView(bar)
+            card {
+                plan.forEachIndexed { i,e ->
+                    val line=row()
+                    line.addView(View(this@MainActivity).apply { background=shape(tones[i%3],tones[i%3],3) },dp(6),dp(32))
+                    val labels=column()
+                    labels.addView(text(e.name,17,Palette.text,true,12,10))
+                    labels.addView(text(exerciseSummary(e),14,Palette.muted,false,12,2,0,10))
+                    line.addView(labels,share())
+                    line.addView(text("›",24,Palette.muted))
+                    line.setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity).setTitle(e.name)
+                            .setItems(arrayOf("Изменить","Увеличить на ${e.progress.clean()}%","Удалить из плана")) { _,n ->
+                                when(n) {
+                                    0 -> exerciseForm(selectedDay,e)
+                                    1 -> progress(e)
+                                    else -> confirmDelete(e)
+                                }
+                            }.show().styleDialog()
+                    }
+                    addView(line)
                 }
-                addView(line)
             }
         }
         primary(if(active==null)"Начать тренировку" else "Продолжить тренировку") {
-            focusId=0;renderWorkout(active ?: db.startSession(selectedDay))
+            workoutScroll=0;renderWorkout(active ?: db.startSession(selectedDay))
         }
     }
+    private fun confirmDelete(e:Exercise) {
+        AlertDialog.Builder(this).setTitle("Удалить «${e.name}» из плана?")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить") { _,_ -> db.deleteExercise(e.id);render() }
+            .show().styleDialog()
+    }
     private fun renderWorkout(session:Long) { selectedSession=session;currentTab="week";render() }
+    private var workoutScroll=0
     private fun workoutContent(session:Long) {
-        val plan=db.exercises(selectedDay)
-        val logs=plan.associate { it.id to db.logs(session,it.id) }
+        val plan=db.workout(session)
+        val logs=plan.associate { it.first.id to db.logs(session,it.first.id) }
         val count=logs.values.sumOf { it.size }
-        val next=plan.firstOrNull { logs.getValue(it.id).size<it.sets }
-        if(timerEnd()>System.currentTimeMillis() && db.setting("timer_session","")=="$session")
-            focusId=db.setting("timer_exercise","0").toLongOrNull() ?: focusId
-        val e=plan.find { it.id==focusId } ?: next ?: plan.lastOrNull()
+        val total=plan.sumOf { it.second.size }
         val bar=row()
-        bar.addView(button("‹  План",Palette.bg,Palette.lime){ selectedSession=null;render() },share())
-        bar.addView(button("Завершить",Palette.bg,Palette.text){ finishWorkout(session,count,plan.sumOf { it.sets }) })
+        bar.addView(button("‹ План",Palette.bg,Palette.lime){ selectedSession=null;render() },share())
+        bar.addView(button("Завершить",Palette.bg,Palette.text){ finishWorkout(session,count,total) })
         body.addView(bar)
-        if(e==null) return
-        val entries=logs.getValue(e.id)
-        val done=entries.size
-        focusId=e.id
         val resting=timerEnd()>System.currentTimeMillis() && db.setting("timer_session","")=="$session"
         if(resting) {
+            val id=db.setting("timer_exercise","").toLongOrNull()
+            val ordinal=db.setting("timer_set","").toIntOrNull()
             heading("Отдых")
             dial(listOf(1 to 1),"","осталось",true)
             val adjust=row()
             adjust.addView(quiet("−15 с"){adjustRest(-15)},share())
             adjust.addView(quiet("+15 с"){adjustRest(15)},share())
             body.addView(adjust)
-            val upcoming=if(done<e.sets)e else next
-            body.addView(text(upcoming?.let { "Дальше · ${it.name}" } ?: "Все подходы выполнены",17,Palette.text,true,0,20))
+            val last=plan.firstOrNull { it.first.id==id }?.first
+            val recorded=id?.let { logs[it] }?.find { it.setIndex==ordinal }
+            if(last!=null && recorded!=null) {
+                body.addView(text("✓ ${last.name} · ${loggedSummary(last,recorded)}",16,Palette.lime,true,0,20))
+                body.addView(button("Отменить подход",Palette.bg,Palette.muted){
+                    undo(session,last.id,recorded.setIndex)
+                })
+            }
             primary("Пропустить отдых"){stopRest();render()}
             handler.removeCallbacks(timerTick);handler.post(timerTick)
-        } else {
-            body.addView(quiet("Упражнение ${plan.indexOf(e)+1} из ${plan.size}  ⌄"){
-                AlertDialog.Builder(this).setItems(plan.map { it.name }.toTypedArray()){_,i->focusId=plan[i].id;render()}.show().styleDialog()
-            })
-            heading(e.name)
-            dial(listOf(e.sets to minOf(done,e.sets)),"$done/${e.sets}","подходов")
-            if(done<e.sets) {
-                val target=db.targets(e)[done]
-                val goal=actual(e.type,target)
-                body.addView(quiet("${loggedSummary(e,goal)}  ·  Изменить"){ logSet(e,session,target,entries.lastOrNull()) })
-                primary("Отметить подход ${done+1}") {
-                    saveSet(e,session,done+1,goal.reps,goal.weight,goal.duration,goal.distance)
-                }
-            } else if(next!=null) primary("Следующее упражнение"){focusId=next.id;render()}
-            else primary("Завершить тренировку"){finishWorkout(session,count,plan.sumOf { it.sets })}
-            body.addView(button("Цель +${e.progress.clean()}%",Palette.bg,Palette.lime){progress(e)})
-            entries.forEach { body.addView(text("${it.setIndex}   ${loggedSummary(e,it)}",15,Palette.muted,false,0,6)) }
+            return
         }
-        if(done>0) body.addView(button("Отменить подход",Palette.bg,Palette.muted){
-            db.undoLast(session,e.id);stopRest();render()
-        })
+        heading(weekdays[selectedDay])
+        body.addView(text("Выполнено · $count из $total",15,Palette.muted,false,0,0,0,12))
+        plan.forEach { (e,targets) ->
+            val entries=logs.getValue(e.id)
+            card {
+                caption(e.name,19,Palette.text,true,0,0,0,8)
+                targets.forEach { target ->
+                    val n=target.setIndex
+                    val done=entries.firstOrNull { it.setIndex==n }
+                    val value=done ?: actual(e.type,target)
+                    val label=if(e.type=="weight") "${value.weight.clean()} кг × ${value.reps}" else loggedSummary(e,value)
+                    val line=row()
+                    val action=button(if(done==null)"○  $n   $label" else "✓  $n   $label",
+                        if(done==null) Palette.raised else 0xFF25300E.toInt(),
+                        if(done==null) Palette.text else Palette.lime) {
+                        workoutScroll=scroll.scrollY
+                        if(done==null) saveSet(e,session,n,value.reps,value.weight,value.duration,value.distance)
+                        else undo(session,e.id,n)
+                    }.apply {
+                        gravity=Gravity.START or Gravity.CENTER_VERTICAL
+                        setPadding(dp(12),dp(8),dp(8),dp(8))
+                        contentDescription=(if(done==null)"Отметить" else "Отменить")+" подход $n · $label"
+                    }
+                    line.addView(action,share())
+                    if(done==null) {
+                        line.addView(button("✎",Palette.surface,Palette.muted) {
+                            workoutScroll=scroll.scrollY
+                            logSet(e,session,target,entries.lastOrNull { it.setIndex<n })
+                        }.apply { contentDescription="Изменить подход $n" },dp(48),-2)
+                    }
+                    addView(line,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(4) })
+                }
+            }
+        }
+        val list=scroll
+        list.post { list.scrollTo(0,workoutScroll) }
+        if(count>=total) primary("Завершить тренировку"){finishWorkout(session,count,total)}
+    }
+    private fun undo(session:Long,exercise:Long,ordinal:Int) {
+        db.undo(session,exercise,ordinal)
+        if(db.setting("timer_session","")=="$session" && db.setting("timer_exercise","")=="$exercise" &&
+            db.setting("timer_set","")=="$ordinal") stopRest()
+        render()
     }
     private fun saveSet(e:Exercise,session:Long,set:Int,reps:Int,weight:Double,duration:Int,distance:Double) {
-        db.record(session,e.id,set,reps,weight,duration,distance)
-        focusId=e.id
+        db.record(session,e,set,reps,weight,duration,distance)
+        db.setSetting("timer_set",set.toString())
         db.setSetting("timer_exercise",e.id.toString())
         db.setSetting("timer_session","$session")
         startRest(e)
@@ -440,7 +546,7 @@ class MainActivity : Activity() {
     private fun finishWorkout(id:Long,count:Int,total:Int) {
         AlertDialog.Builder(this).setTitle("Завершить тренировку?").setMessage("Подходы · $count из $total")
             .setNegativeButton("Вернуться",null).setPositiveButton("Завершить"){_,_->
-                stopRest();db.finish(id);selectedSession=null;focusId=0
+                stopRest();db.finish(id);selectedSession=null;workoutScroll=0
                 selectedDate="";month.timeInMillis=System.currentTimeMillis();month.set(Calendar.DAY_OF_MONTH,1)
                 summary="Подходы · $count из $total   Поднято · ${tons(db.results().filter { it.session==id })}"
                 currentTab="history";render()
@@ -573,6 +679,21 @@ class MainActivity : Activity() {
         days.forEach { header.addView(text(it,13,Palette.muted).apply { gravity=Gravity.CENTER },share()) }
         panel.addView(header)
         val counts=byDate.filterKeys { it.startsWith(prefix) }
+        val monthRows=counts.values.flatten()
+        val sessions=monthRows.distinctBy { it.session }
+        val minutes=sessions.sumOf { (it.end-it.time).coerceAtLeast(0L) }/60000
+        card {
+            caption("Поднято за месяц",14,Palette.muted)
+            caption(tons(monthRows),32,Palette.lime,true)
+            val stats=row()
+            listOf("Дни" to counts.size,"Подходы" to monthRows.size,"Минуты" to minutes).forEach { (label,v) ->
+                val item=column()
+                item.addView(text(v.toString(),20,Palette.text,true,0,8))
+                item.addView(text(label,13,Palette.muted))
+                stats.addView(item,share())
+            }
+            addView(stats)
+        }
         val peak=counts.values.maxOfOrNull { it.size } ?: 1
         repeat((offset+n+6)/7) { w ->
             val week=row()
@@ -584,14 +705,33 @@ class MainActivity : Activity() {
                     val count=counts[key]?.size ?: 0
                     val bg=when {
                         count==0 -> Palette.surface
-                        count*2<peak -> 0xFF91B931.toInt()
+                        count*3<=peak -> 0xFF719C63.toInt()
+                        count*3<=peak*2 -> 0xFFA3D853.toInt()
                         else -> Palette.lime
                     }
                     val cell=button(num.toString(),bg,if(count>0)Palette.bg else Palette.muted) {
-                        selectedDate=key;render()
+                        selectedDate=key
+                        val y=scroll.scrollY
+                        render()
+                        val view=scroll
+                        view.post { view.scrollTo(0,y) }
+                        val detail=counts[key].orEmpty()
+                        val info=column()
+                        info.setPadding(dp(20),0,dp(20),dp(16))
+                        if(detail.isEmpty()) info.caption("Нет записанных подходов",16,Palette.muted)
+                        detail.groupBy { it.session }.values.forEach { group ->
+                            val start=group.first()
+                            info.caption(date(start.time,"HH:mm")+" · "+((start.end-start.time)/60000)+" мин · "+tons(group),16,Palette.lime,true,0,12)
+                            group.groupBy { it.title }.forEach { (name,sets) ->
+                                info.caption(name,17,Palette.text,true,0,12)
+                                sets.forEach { a -> info.caption("${a.r.setIndex}   ${formatSet(a.kind,a.r)}",15,Palette.muted,false,0,4) }
+                            }
+                        }
+                        AlertDialog.Builder(this).setTitle("$num "+date(month.timeInMillis,"d MMMM").substringAfter(' '))
+                            .setView(ScrollView(this).apply { addView(info) }).setPositiveButton("Готово",null).show().styleDialog()
                     }.apply {
                         setPadding(0,0,0,0);textSize=14f
-                        background=shape(bg,if(key==selectedDate)Palette.blue else bg,10)
+                        background=shape(bg,if(key==selectedDate)Palette.blue else if(key==dateKey())Palette.text else bg,12)
                         isSelected=key==selectedDate
                         contentDescription="$key · подходы $count"
                         if(count>0) typeface=Typeface.DEFAULT_BOLD
@@ -602,22 +742,10 @@ class MainActivity : Activity() {
             panel.addView(week)
         }
         body.addView(panel)
-        body.addView(text("Дней с тренировками · ${counts.size}\nЯрче — больше подходов",14,Palette.muted,false,0,8,0,16))
-        if(selectedDate.isNotEmpty()) {
-            val detail=counts[selectedDate].orEmpty()
-            card {
-                caption("${selectedDate.takeLast(2)} · ${tons(detail)}",17,Palette.text,true)
-                if(detail.isEmpty()) caption("Нет записанных подходов",14,Palette.muted)
-                detail.groupBy { it.session }.values.forEach { group ->
-                    val start=group.first()
-                    caption(date(start.time,"HH:mm")+" · "+((start.end-start.time)/60000)+" мин",14,Palette.lime,false,0,12)
-                    group.forEach { a -> caption("${a.title} · ${formatSet(a.kind,a.r)}",15,Palette.text,false,0,6) }
-                }
-            }
-        }
+        body.addView(text(if(counts.isEmpty())"В этом месяце пока нет тренировок" else "Ярче — больше подходов. Нажми на день для деталей.",14,Palette.muted,false,0,8,0,16))
         db.history().filter { it.finishedAt==0L && date(it.startedAt,"yyyy-MM")==prefix }.forEach { s ->
             body.addView(quiet("Продолжить · ${date(s.startedAt,"d MMM HH:mm")}"){
-                selectedDay=s.day;focusId=0;renderWorkout(s.id)
+                selectedDay=s.day;workoutScroll=0;renderWorkout(s.id)
             })
         }
         val choices=rows.filter { it.kind!="unknown" }.groupBy { it.title to it.kind }
@@ -641,26 +769,31 @@ class MainActivity : Activity() {
                 "cardio_time" -> a.r.duration/60.0
                 else -> a.r.distance
             } }
-        }.takeLast(12)
+        }.takeLast(if(compact)5 else 7)
         val unit=when(key.second){"weight"->"кг";"bodyweight"->"повт.";"timed"->"с";"cardio_time"->"мин";else->"км"}
         val peakValue=series.maxOf { it.second }.coerceAtLeast(.01)
+        val change=series.last().second-series.first().second
         card {
-            caption("Максимум за занятие · $unit",16,Palette.text,true)
-            caption("Последние занятия за всё время",13,Palette.muted,false,0,4,0,8)
-            series.forEach { (time,value) ->
-                val line=row()
-                line.addView(text(date(time,"dd.MM"),14,Palette.muted,false,0,6,8,6))
-                val track=android.widget.FrameLayout(this@MainActivity)
-                val fill=View(this@MainActivity).apply { background=shape(Palette.lime,Palette.lime,5) }
-                track.addView(fill,0,dp(10))
-                track.addOnLayoutChangeListener { _,l,_,r,_,_,_,_,_ ->
-                    val width=((r-l)*value/peakValue).toInt()
-                    if(fill.layoutParams.width!=width) fill.layoutParams=fill.layoutParams.apply { this.width=width }
-                }
-                line.addView(track,share())
-                line.addView(text(value.clean(),14,Palette.text,true,8))
-                addView(line)
+            caption("Максимум за занятие",14,Palette.muted)
+            caption("${series.last().second.clean()} $unit",28,Palette.text,true)
+            if(series.size>1) caption("За период  ${if(change>0)"+" else ""}${change.clean()} $unit",15,Palette.blue)
+            val columns=row()
+            val recent=series
+            recent.forEach { (time,value) ->
+                val item=column()
+                item.gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                item.addView(text(value.clean(),12,Palette.text,true,0,4,0,4))
+                val color=if(value==peakValue)Palette.lime else Palette.blue
+                item.addView(View(this@MainActivity).apply { background=shape(color,color,8) },
+                    dp(16),dp(4+(76*value/peakValue).toInt()))
+                item.addView(text(date(time,"dd.MM"),11,Palette.muted,false,0,6))
+                columns.addView(item,share().apply { gravity=Gravity.BOTTOM })
             }
+            addView(columns)
+            addView(button("Все значения  ›",Palette.surface,Palette.lime) {
+                val detail=series.joinToString("\n") { (time,v) -> date(time,"d MMM yy · HH:mm")+"   "+v.clean()+" "+unit }
+                AlertDialog.Builder(this@MainActivity).setTitle(key.first).setMessage(detail).setPositiveButton("Готово",null).show()
+            })
         }
     }
     private fun profile() {
@@ -716,21 +849,7 @@ class MainActivity : Activity() {
         }
     }
     private fun editDay(day:Int) {
-        val list=db.exercises(day)
-        val options=list.map { it.name }+"Добавить упражнение"
-        AlertDialog.Builder(this).setTitle("${days[day]} · План")
-            .setItems(options.toTypedArray()) { _,which ->
-                val e=list.getOrNull(which)
-                if(e==null) exerciseForm(day,null)
-                else AlertDialog.Builder(this).setTitle(e.name)
-                    .setItems(arrayOf("Изменить","Удалить из плана")) { _,action ->
-                        if(action==0) exerciseForm(day,e)
-                        else AlertDialog.Builder(this).setTitle("Удалить «${e.name}»?")
-                            .setNegativeButton("Отмена",null)
-                            .setPositiveButton("Удалить") { _,_ -> db.deleteExercise(e.id);render();editDay(day) }
-                            .show().styleDialog()
-                    }.show().styleDialog()
-            }.setNegativeButton("Готово",null).show().styleDialog()
+        currentTab="week";selectedDay=day;render()
     }
     private val typeNames=listOf("С весом","Собственный вес","На время","Кардио · время","Кардио · дистанция")
     private val typeIds=listOf("weight","bodyweight","timed","cardio_time","cardio_distance")
@@ -817,7 +936,7 @@ class MainActivity : Activity() {
         rebuild()
         panel.stepper("Отдых, с",rest.toDouble(),15.0,0.0){rest=it.toInt()}
         panel.stepper("Прогрессия, %",percent,0.5,0.5){percent=it}
-        sheet(if(existing==null)"Новое упражнение" else "План упражнения",panel,"Сохранить") {
+        sheet(weekdays[day]+" · каждую неделю",panel,"Сохранить") {
             val metric=when(type){"weight"->"weight";"bodyweight"->"reps";"cardio_distance"->"distance";else->"duration"}
             db.savePlan(base.copy(name=title,type=type,rest=rest,progress=percent,progressMetric=metric),rows)
             render()
