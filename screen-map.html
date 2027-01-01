@@ -44,7 +44,7 @@ label{display:block;margin:12px 0}main>p{margin:16px 0}dialog p{margin:20px 0}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 #splash{position:fixed;inset:0;margin:auto;background:#080908;width:min(460px,100%);height:100dvh;border-radius:0;max-height:none;max-width:none;padding:0}
 #splash[open]{display:grid;place-items:center}
-#splash svg{width:128px}
+#splash svg{width:min(288px,100%)}
 .week{margin-bottom:20px;gap:3px}
 .week button{background:var(--panel);min-width:0}
 .exercise{margin-bottom:12px;padding:16px}
@@ -73,21 +73,14 @@ dialog .primary{position:sticky;bottom:0}
 <article><main></main><footer></footer><nav aria-label="Разделы"></nav></article>
 <dialog></dialog>
 <dialog id="splash" aria-label="Заставка" onclick="this.close()"></dialog>
-<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 54) scale(1.52) translate(-54 -54)">
-<path fill="#CCFF00" d="M31 33H35V40H31Z M40 29H42V35H40Z M37 31H45V32.5H37Z"/>
-<path fill="#F8FAEF" d="M33 35H49L47 39H34Z M35 40H46V43H49V47L32 51V43H35Z"/>
-<path fill="#182025" d="M36 36H39V38H36Z M40 36H43V38H40Z M44 36H47V38H44Z M35 44H39V46H35Z M40 44H44V46H40Z"/>
-<path fill="#A4BBC4" d="M49 42L64 39V41L49 44Z M51 40V37L60 35V37L53 39V40Z M57 42V45H55V42Z M62 39V43H60V39Z"/>
-<path fill="#CCFF00" d="M67 37L74 35L83 38L80 44L76 60L65 73L34 69L25 53L64 43Z"/>
-<path fill="#98B400" d="M74 35L83 38L80 45L76 60L65 73Z"/>
-<path fill="#131B22" d="M27 56L66 46L72 40L68 62L34 66Z"/>
-<path fill="#344553" d="M72 40L81 42L76 60L68 62Z"/>
-<path fill="#F4F5F1" d="M36 56L57 51L55 54L38 58Z M64 49L68 48L67 51L63 52Z"/>
-<path fill="#FF6842" d="M32 64L68 59L76 58L72 66L65 73L38 70Z"/>
-<path fill="#C93C28" d="M68 59L76 58L72 66L65 73Z"/>
-<path fill="#080908" d="M27 68L51 66L65 70L82 62V79H28Z"/>
-<path fill="#41C9FF" d="M29 70L51 68L65 72L79 65L74 71L65 76L51 72L36 73Z"/>
+<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 53) scale(1.44) translate(-54 -54)">
+<path fill="#CCFF00" d="M31 48V41H35V36H45V41H48V48Z M24 51H61L65 46H84L75 63Q73 67 68 67H34Q31 67 30 64Z"/>
+<path fill="#CCFF00" d="M33 70H71L66 74H38Z"/>
 </g></svg></template>
+<template id="launchMark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 43) scale(0.75) translate(-54 -54)">
+<path fill="#CCFF00" d="M31 48V41H35V36H45V41H48V48Z M24 51H61L65 46H84L75 63Q73 67 68 67H34Q31 67 30 64Z"/>
+<path fill="#CCFF00" d="M33 70H71L66 74H38Z"/>
+</g><g transform="translate(55 55) scale(.62) translate(-54 -54)"><path fill="none" stroke="#f4f5f1" stroke-width="2.2" stroke-linecap="square" d="M17 71H25 M21 71V80 M29 80L32.5 71H34L37.5 80 M30.5 77H36 M42 71V80 M49 71V80 M42 75.5H49 M55 71V80 M62 71L57.5 75.5L62 80 M55 75.5H57.5 M74 71H68V80H74 M68 75.5H73 M80 80V71H85C89 71 89 76.5 85 76.5H80"/></g></svg></template>
 <script>
 const $=q=>document.querySelector(q), main=$('main'), modal=$('dialog')
 const colors=['#ccff00','#41c9ff','#c6a0ff'], days=['Пн','Вт','Ср','Чт','Пт','Сб','Вс']
@@ -224,7 +217,7 @@ function dial(value,label,parts,ratio=1){
 }
 function splash(){
  const launch=$('#splash')
- launch.innerHTML=$('#logo').innerHTML
+ launch.innerHTML=$('#launchMark').innerHTML
  launch.showModal()
  setTimeout(()=>launch.close(),1600)
 }

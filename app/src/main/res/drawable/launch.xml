@@ -1,4 +1,4 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/icon_background" />
-    <item android:drawable="@drawable/ic_tanker" android:gravity="center" android:width="128dp" android:height="128dp" />
+    <item android:drawable="@drawable/tanker_launch_mark" android:gravity="center" android:width="288dp" android:height="288dp" />
 </layer-list>
