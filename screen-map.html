@@ -45,9 +45,19 @@ label{display:block;margin:12px 0}main>p{margin:16px 0}dialog p{margin:20px 0}
 #splash{position:fixed;inset:0;margin:auto;background:#080908;width:min(460px,100%);height:100dvh;border-radius:0;max-height:none;max-width:none;padding:0}
 #splash[open]{display:grid;place-items:center}
 #splash svg{width:128px}
-.oval{position:relative;margin:20px auto;width:100%;height:112px}
-.oval svg{width:100%;height:100%;position:absolute}
-.oval strong{font-size:2.5rem}
+.week{margin-bottom:20px;gap:3px}
+.week button{background:var(--panel);min-width:0}
+.exercise{margin-bottom:12px;padding:16px}
+.exercise .row{padding:4px 0;border:0}
+.exercise button{width:48px;justify-content:center;border-radius:20px;padding:8px}
+.exercise .pending,.exercise .done{flex:1;background:var(--line);justify-content:flex-start;padding:12px}
+.exercise .done{background:#25300e;color:#cf0}
+.stats{padding:16px;margin:8px 0 16px}
+.stats strong{color:var(--accent)}
+.stats .row{padding-top:12px;border:0}
+.bars{display:flex;align-items:end;justify-content:space-around;gap:4px;margin-top:12px;text-align:center}
+.bars i{margin:6px auto;width:16px}
+.bars small{font-size:.75rem}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
 .grid button{min-width:0;padding:0;background:var(--panel);border-radius:10px;font-size:.875rem}
 .grid .low,.grid .high{color:#080908;background:#91b931;font-weight:600}
@@ -63,12 +73,20 @@ dialog .primary{position:sticky;bottom:0}
 <article><main></main><footer></footer><nav aria-label="Разделы"></nav></article>
 <dialog></dialog>
 <dialog id="splash" aria-label="Заставка" onclick="this.close()"></dialog>
-<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 54) scale(1.42) translate(-54 -54)">
-<path fill="#F4F5F1" d="M52 25H56V31H66L69 36H39L42 31H52Z"/>
-<path fill="#F4F5F1" d="M43 38H65V43L54 40L43 43Z"/>
-<path fill="#CCFF00" d="M25 51L54 43L83 51L75 67L64 71L59 69V56L72 55L54 50L36 55L49 56V69L44 71L33 67Z"/>
-<path fill="#9DC500" d="M54 43L83 51L75 67L64 71L59 69V56L72 55L54 50Z"/>
-<path fill="#41C9FF" d="M32 71L44 75L54 71L64 75L76 71L73 77L64 80L54 76L44 80L35 77Z"/>
+<template id="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-label="Танкер"><rect width="108" height="108" rx="24" fill="#080908"/><g transform="translate(54 54) scale(1.52) translate(-54 -54)">
+<path fill="#CCFF00" d="M31 33H35V40H31Z M40 29H42V35H40Z M37 31H45V32.5H37Z"/>
+<path fill="#F8FAEF" d="M33 35H49L47 39H34Z M35 40H46V43H49V47L32 51V43H35Z"/>
+<path fill="#182025" d="M36 36H39V38H36Z M40 36H43V38H40Z M44 36H47V38H44Z M35 44H39V46H35Z M40 44H44V46H40Z"/>
+<path fill="#A4BBC4" d="M49 42L64 39V41L49 44Z M51 40V37L60 35V37L53 39V40Z M57 42V45H55V42Z M62 39V43H60V39Z"/>
+<path fill="#CCFF00" d="M67 37L74 35L83 38L80 44L76 60L65 73L34 69L25 53L64 43Z"/>
+<path fill="#98B400" d="M74 35L83 38L80 45L76 60L65 73Z"/>
+<path fill="#131B22" d="M27 56L66 46L72 40L68 62L34 66Z"/>
+<path fill="#344553" d="M72 40L81 42L76 60L68 62Z"/>
+<path fill="#F4F5F1" d="M36 56L57 51L55 54L38 58Z M64 49L68 48L67 51L63 52Z"/>
+<path fill="#FF6842" d="M32 64L68 59L76 58L72 66L65 73L38 70Z"/>
+<path fill="#C93C28" d="M68 59L76 58L72 66L65 73Z"/>
+<path fill="#080908" d="M27 68L51 66L65 70L82 62V79H28Z"/>
+<path fill="#41C9FF" d="M29 70L51 68L65 72L79 65L74 71L65 76L51 72L36 73Z"/>
 </g></svg></template>
 <script>
 const $=q=>document.querySelector(q), main=$('main'), modal=$('dialog')
@@ -90,11 +108,13 @@ function sheet(title,content){
  modal.innerHTML=`<div class="row"><h2>${title}</h2>${btn('Закрыть','modal.close()')}</div>`+content
  if(!modal.open)modal.showModal()
 }
-let draft,editing,once
-function edit(i,single=false){
+const weekdays=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье']
+let draft,editing,once,ordinal=0,position=0
+function edit(i,single=false,j=0){
+ if(single){ordinal=j;index=i;position=main.scrollTop}
  editing=i;once=single
  draft=clone((once?active.list:plan[day])[i]||make(presets[0],'кг',[10,10,10]))
- if(once)draft.sets=[draft.sets[active.logs[i].length]]
+ if(once)draft.sets=[draft.sets[ordinal]]
  editor()
 }
 function adjust(i,k,d){
@@ -108,14 +128,18 @@ function editor(){
  const names=[...new Set([draft.name,...presets])]
  let content=once?'':`<select aria-label="Упражнение" onchange="pick(this.value)">${opts(names,draft.name)}<option value="">Своё название…</option></select>
  <select aria-label="Единицы" onchange="draft.unit=this.value;editor()">${opts(['кг','мин','с','повт.','км'],draft.unit)}</select>`
- content+=draft.sets.map((r,i)=>`<section><b>Подход ${once?active.logs[index].length+1:i+1}</b>${control(r,i,'v',draft.unit,({'кг':step,'с':5,'км':.1})[draft.unit]||1)}${draft.unit==='кг'?control(r,i,'reps','Повторы',1):''}</section>`).join('')
+ content+=draft.sets.map((r,i)=>`<section><b>Подход ${once?ordinal+1:i+1}</b>${control(r,i,'v',draft.unit,({'кг':step,'с':5,'км':.1})[draft.unit]||1)}${draft.unit==='кг'?control(r,i,'reps','Повторы',1):''}</section>`).join('')
  if(!once){
   if(draft.sets.length>1)content+=btn('Лесенка +'+fmt(increment())+' '+draft.unit,'ladder()')
   content+=btn('＋ Подход','draft.sets.push(clone(draft.sets.at(-1)));editor()')
   if(draft.sets.length>1)content+=btn('Убрать последний','draft.sets.pop();editor()')
   content+=btn('Цель +5%','increase()')
+  if(plan[day][editing])content+=btn('Удалить из плана','removeExercise()')
  }else if(active.logs[index].length)content+=btn('Как в прошлом подходе','draft.sets[0]=clone(active.logs[index].at(-1));editor()')
- sheet(once?'Этот подход':'План',content+btn(once?'Записать':'Сохранить','saveDraft()','primary'))
+ sheet(once?'Этот подход':weekdays[day],content+btn(once?'Записать':'Сохранить','saveDraft()','primary'))
+}
+function removeExercise(){
+ if(confirm('Удалить упражнение из плана?')){plan[day].splice(editing,1);modal.close();render()}
 }
 function pick(name){
  if(!name){
@@ -149,8 +173,9 @@ function start(){
 }
 function record(r){
  const e=active.list[index],logs=active.logs[index]
- const value=r||e.sets[logs.length]
- logs.push({name:e.name,unit:e.unit,v:value.v,reps:value.reps})
+ if(logs.some(a=>a.ordinal===ordinal))return
+ const value=r||e.sets[ordinal]
+ logs.push({ordinal,name:e.name,unit:e.unit,v:value.v,reps:value.reps})
  restLength=90;rest=Date.now()+90000;render()
 }
 function skip(){rest=0;render()}
@@ -160,8 +185,8 @@ function finish(){
 }
 function complete(){
  const logs=active.logs.flat()
- if(logs.length)historyList.push({time:new Date(active.time),logs})
- active=null;rest=index=0;modal.close();tab=1;month=new Date();month.setDate(1);chosen=0;render()
+ if(logs.length)historyList.push({time:new Date(active.time),seconds:Math.floor((Date.now()-active.time)/1000),logs})
+ active=null;rest=index=position=0;modal.close();tab=1;month=new Date();month.setDate(1);chosen=0;render()
 }
 let month=new Date(),chosen=0,chart=''
 month.setDate(1)
@@ -170,20 +195,22 @@ function historyPage(){
  const groups=Array.from({length:32},()=>[])
  for(const session of historyList)if(session.time.getFullYear()===month.getFullYear()&&session.time.getMonth()===month.getMonth())groups[session.time.getDate()].push(...session.logs)
  const end=new Date(month.getFullYear(),month.getMonth()+1,0).getDate(),peak=Math.max(1,...groups.map(g=>g.length))
- let out='<h1>История</h1><header>'+btn('‹','move(-1)')+month.toLocaleDateString('ru',{month:'long',year:'numeric'})+btn('›','move(1)')+'</header><div class="grid">'+days.map(d=>'<small>'+d+'</small>').join('')+'<span></span>'.repeat((month.getDay()+6)%7)
+ const monthSessions=historyList.filter(h=>h.time.getFullYear()===month.getFullYear()&&h.time.getMonth()===month.getMonth())
+ const stats='<section class="stats"><small>Поднято за месяц</small><strong>'+tonnage(groups.flat())+'</strong><div class="row">'+[['Дни',groups.filter(g=>g.length).length],['Подходы',groups.flat().length],['Минуты',Math.floor(sum(monthSessions.map(h=>h.seconds))/60)]].map(([l,v])=>'<b>'+v+'<small>'+l+'</small></b>').join('')+'</div></section>'
+ let out='<h1>История</h1><header>'+btn('‹','move(-1)')+month.toLocaleDateString('ru',{month:'long',year:'numeric'})+btn('›','move(1)')+'</header>'+stats+'<div class="grid">'+days.map(d=>'<small>'+d+'</small>').join('')+'<span></span>'.repeat((month.getDay()+6)%7)
  for(let i=1;i<=end;i++){
   const n=groups[i].length
-  out+=`<button aria-label="${i} · подходы ${n}" aria-pressed="${chosen===i}" class="${n?(n*2<peak?'low':'high'):''}" onclick="chosen=${i};render()">${i}</button>`
+  out+=`<button aria-label="${i} · подходы ${n}" aria-pressed="${chosen===i}" class="${n?(n*2<peak?'low':'high'):''}" onclick="details(${i})">${i}</button>`
  }
- out+='</div><p>Дней с тренировками · '+groups.filter(g=>g.length).length+'<small>Ярче — больше подходов</small></p>'
- if(chosen)out+='<section><p>'+chosen+' · '+tonnage(groups[chosen])+'</p>'+(groups[chosen].map(r=>'<p>'+safe(r.name)+' · '+goal(r,r)+'</p>').join('')||'<p>Нет записанных подходов</p>')+'</section>'
+ out+='</div><p><small>Ярче — больше подходов. Нажми на день для деталей.</small></p>'
+ window.details=i=>{chosen=i;render();sheet(i+' · '+tonnage(groups[i]),groups[i].map(r=>'<p>'+safe(r.name)+' · '+goal(r,r)+'</p>').join('')||'<p>Нет записанных подходов</p>')}
  const id=r=>r.name+' · '+r.unit
  const keys=[...new Set(historyList.flatMap(h=>h.logs.map(id)))]
  if(!keys.length)return out+'<p>Заверши тренировку, чтобы увидеть динамику.</p>'
  if(!keys.includes(chart))chart=keys[0]
- const data=historyList.map(h=>[h.time,Math.max(...h.logs.filter(r=>id(r)===chart).map(r=>r.v))]).filter(a=>isFinite(a[1])).slice(-12)
+ const data=historyList.map(h=>[h.time,Math.max(...h.logs.filter(r=>id(r)===chart).map(r=>r.v))]).filter(a=>isFinite(a[1])).slice(innerWidth<340?-5:-7)
  const max=Math.max(.01,...data.map(a=>a[1]))
- return out+'<h2>Динамика</h2><select aria-label="График упражнения" onchange="chart=this.value;render()">'+keys.map(k=>`<option ${k===chart?'selected':''}>${safe(k)}</option>`).join('')+'</select><small>Максимум за занятие · последние 12 занятий</small>'+data.map(([d,v])=>`<div class="row"><small>${d.toLocaleDateString('ru')}</small><div style="flex:1"><i style="display:block;height:10px;background:var(--lime);width:${100*v/max}%"></i></div>${fmt(v)}</div>`).join('')
+ return out+'<h2>Динамика</h2><select aria-label="График упражнения" onchange="chart=this.value;render()">'+keys.map(k=>`<option ${k===chart?'selected':''}>${safe(k)}</option>`).join('')+'</select><small>Максимум за занятие</small><div class="bars">'+data.map(([d,v])=>`<div><b>${fmt(v)}</b><i style="background:${v===max?'#ccff00':'#41c9ff'};height:${4+76*v/max}px"></i><small>${d.toLocaleDateString('ru',{day:'numeric',month:'numeric'})}</small></div>`).join('')+'</div>'
 }
 function dial(value,label,parts,ratio=1){
  let start=0
@@ -201,53 +228,70 @@ function splash(){
  launch.showModal()
  setTimeout(()=>launch.close(),1600)
 }
-function oval(left){
- const rect='<rect x="5" y="5" width="310" height="102" rx="51" pathLength="100" stroke-width="7" fill="none" '
- return '<div class="oval"><svg viewBox="0 0 320 112" preserveAspectRatio="none">'+rect+'stroke="var(--line)"/>'+rect+'stroke="#ffb547" stroke-dasharray="'+100*left/restLength+' 100"/></svg><div class="center"><strong>'+clock(left)+'</strong><small>осталось</small></div></div>'
+function weekPage(){
+ const list=plan[day]
+ let html=`<header>${$('#logo').innerHTML}<h1>План недели</h1></header>
+ <div class="week">${days.map((d,i)=>`<button aria-pressed="${day===i}" onclick="day=${i};render()">${d}<small>${plan[i].length?'●':'–'}</small></button>`).join('')}</div>
+ <h2>${weekdays[day]}</h2><small>Каждую неделю${today===day?' · сегодня':''}</small>`
+ if(active?.day===day)html+='<p>Изменения плана будут действовать со следующей тренировки.</p>'
+ if(list.length){
+  html+='<div class="row"><b>Подходы · '+sum(list.map(e=>e.sets.length))+'</b>'+btn('＋ Добавить','edit('+list.length+')')+'</div><section>'+list.map((e,i)=>btn(`<i style="background:${colors[i%3]}"></i><span>${safe(e.name)}<small>${e.sets.map(r=>goal(e,r)).join('  ·  ')}</small></span>›`,'edit('+i+')','')).join('')+'</section>'
+ }else{
+  html+='<p>Пока нет упражнений</p>'
+  if(active)html+=btn('Добавить упражнение','edit(0)','secondary')
+  if(plan.some(p=>p.length))html+=btn('Скопировать другой день','copyPlan()','secondary')
+ }
+ return html
+}
+function copyPlan(){
+ sheet('Откуда взять план?',plan.map((p,i)=>p.length?btn(weekdays[i],'plan[day]=clone(plan['+i+']);modal.close();render()','secondary'):'').join(''))
+}
+function workoutPage(){
+ let html='<header>'+btn('‹ План','tab=0;render()')+btn('Завершить','finish()')+'</header>'
+ if(rest){
+  const left=Math.max(0,Math.ceil((rest-Date.now())/1000))
+  const last=active.logs[index].find(r=>r.ordinal===ordinal)
+  html+='<h1>Отдых</h1>'+dial(clock(left),'осталось',[1],left/restLength)+'<div class="row">'+btn('−15 с','rest-=15000;render()','secondary')+btn('+15 с','rest+=15000;restLength+=15;render()','secondary')+'</div>'
+  if(last)html+='<p>✓ '+safe(last.name)+' · '+goal(last,last)+'</p>'+btn('Отменить подход','undo(index,ordinal)')
+  return html
+ }
+ html+='<h1>'+weekdays[active.day]+'</h1><p>Выполнено · '+active.logs.flat().length+' из '+sum(active.list.map(e=>e.sets.length))+'</p>'
+ return html+active.list.map((e,i)=>`<section class="exercise"><h2>${safe(e.name)}</h2>${e.sets.map((r,j)=>{
+  const done=active.logs[i].find(a=>a.ordinal===j)
+  return '<div class="row">'+btn((done?'✓':'○')+'　'+(j+1)+'　'+goal(e,done||r),(done?'undo':'tap')+'('+i+','+j+')',done?'done':'pending')+(done?'':`<button aria-label="Изменить подход ${j+1}" onclick="edit(${i},true,${j})">✎</button>`)+'</div>'
+ }).join('')}</section>`).join('')
+}
+function tap(i,j){
+ position=main.scrollTop
+ index=i;ordinal=j;record()
+}
+function undo(i,j){
+ if(!rest)position=main.scrollTop
+ active.logs[i]=active.logs[i].filter(r=>r.ordinal!==j)
+ skip()
 }
 function render(){
  let html='',cta=''
- const list=plan[day], parts=list.map(e=>e.sets.length), date=new Date()
- date.setDate(date.getDate()+day-today)
  const paths=['M4 5h16v16H4zM8 3v4m8-4v4M4 10h16','M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2','M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M4 21a8 7 0 0 1 16 0Z']
  $('nav').innerHTML=tab===3?'':['План','История','Профиль'].map((t,i)=>`<button aria-current="${tab===i}" onclick="tab=${i};render()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[i]}"/></svg>${t}</button>`).join('')
  if(!tab){
-  html=`<header>${$('#logo').innerHTML}<h1>${day===today?'Сегодня':days[day]}</h1><time>${date.toLocaleDateString('ru',{day:'numeric',month:'long'})}</time></header>
-  <div class="week">${days.map((d,i)=>{const a=new Date(date);a.setDate(a.getDate()+i-day);return `<button aria-pressed="${day===i}" onclick="day=${i};render()"><small>${d}</small>${a.getDate()}</button>`}).join('')}</div>`
-  const current=active?.day===day?active:null
-  if(list.length){
-   html+=(current?dial(sum(current.logs.map(a=>a.length))+'/'+sum(current.list.map(e=>e.sets.length)),'подходов',current.list.map(e=>e.sets.length),current.logs.map((a,i)=>a.length/current.list[i].sets.length)):dial(sum(parts),'подходов',parts))
-   html+='<div class="row"><h2>Упражнения</h2>'+btn('Добавить','edit('+list.length+')')+'</div><section>'+list.map((e,i)=>btn(`<i style="background:${colors[i%3]}"></i><span>${safe(e.name)}<small>${e.sets.map(r=>fmt(r.v)).join(' → ')} ${e.unit}</small></span>›`,'edit('+i+')','')).join('')+'</section>'
-  }else html+='<p>День без плана</p>'
-  cta=active?btn('Продолжить · '+days[active.day],'start()','primary'):list.length?btn('Начать тренировку','start()','primary'):btn('Добавить упражнение','edit(0)','primary')
+  html=weekPage()
+  cta=active?btn('Продолжить · '+days[active.day],'start()','primary'):plan[day].length?btn('Начать тренировку','start()','primary'):btn('Добавить упражнение','edit(0)','primary')
  }else if(tab===1)html=historyPage()
  else if(tab===2)html='<h1>Профиль</h1><div class="ship">'+$('#logo').innerHTML+'</div><section><p>Поднято за всё время</p><strong>'+tonnage(historyList.flatMap(h=>h.logs))+'</strong><p>Тренировок · '+historyList.length+'</p></section><p>Шаг блинов</p><section>'+[.5,1.25,2.5].map(x=>btn(x.toLocaleString('ru')+' кг '+(step===x?'✓':''),'step='+x+';render()','')).join('')+'</section>'+btn('Посмотреть заставку','splash()','secondary')
  else{
-  const e=active.list[index],logs=active.logs[index],n=logs.length,next=active.list.findIndex((a,i)=>active.logs[i].length<a.sets.length)
-  html='<header>'+btn('‹ План','tab=0;render()')+btn('Завершить','finish()')+'</header>'
-  if(rest){
-   const left=Math.ceil((rest-Date.now())/1000)
-   if(left<=0)return skip()
-   html+='<h1>Отдых</h1>'+oval(left)+'<div class="row">'+btn('−15 с','rest-=15000;render()','secondary')+btn('+15 с','rest+=15000;restLength+=15;render()','secondary')+'</div>'
-   cta=btn('Пропустить отдых','skip()','primary')
-  }else{
-   html+=btn('Упражнение '+(index+1)+' из '+active.list.length+' ⌄','choose()','secondary')+'<h1>'+safe(e.name)+'</h1>'+dial(n+'/'+e.sets.length,'подходов',[e.sets.length],n/e.sets.length)
-   if(n<e.sets.length)html+=btn(goal(e,e.sets[n])+' · Изменить','edit(index,true)','secondary')
-   html+=logs.map((l,i)=>`<p>${i+1}　${goal(l,l)}</p>`).join('')
-   cta=n<e.sets.length?btn('Отметить подход '+(n+1),'record()','primary'):next>=0?btn('Следующее упражнение','index='+next+';render()','primary'):btn('Завершить тренировку','finish()','primary')
-  }
-  if(n)html+=btn('Отменить подход','active.logs[index].pop();skip()')
+  html=workoutPage()
+  if(rest)cta=btn('Пропустить отдых','skip()','primary')
+  else if(active.logs.flat().length===sum(active.list.map(e=>e.sets.length)))cta=btn('Завершить тренировку','finish()','primary')
  }
- main.innerHTML=html;main.scrollTop=0;$('footer').innerHTML=cta
- const selected=$('.week [aria-pressed=true]')
- if(selected)selected.parentElement.scrollLeft=selected.offsetLeft-selected.parentElement.clientWidth/2+22
+ main.innerHTML=html;$('footer').innerHTML=cta
+ main.scrollTop=tab===3&&!rest?position:0
 }
-function choose(){sheet('Упражнения',active.list.map((e,i)=>btn(safe(e.name),'index='+i+';modal.close();render()','secondary')).join(''))}
 setInterval(()=>{
  if(!rest)return
  const left=Math.ceil((rest-Date.now())/1000)
  if(left<=0){rest=0;if(tab===3)render()}
- else if(tab===3){$('strong').textContent=clock(left);$('.oval rect:last-child').setAttribute('stroke-dasharray',100*left/restLength+' 100')}
+ else if(tab===3){$('strong').textContent=clock(left);$('.dial circle:last-child').setAttribute('stroke-dasharray',99*left/restLength+' 100')}
 },250)
 render()
 </script>
