@@ -26,7 +26,10 @@ def tap(label):
         tree = ElementTree.fromstring(subprocess.check_output(
             ["adb", "exec-out", "cat", "/sdcard/window.xml"]))
         for node in tree.iter("node"):
-            if any(label in node.get(field, "") for field in ("text", "content-desc")):
+            if node.get("clickable") != "true":
+                continue
+            if any(label.casefold() in node.get(field, "").casefold()
+                   for field in ("text", "content-desc")):
                 x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
                 shell("input", "tap", (x+right)//2, (y+bottom)//2)
                 return
@@ -44,17 +47,23 @@ snap("plan")
 tap("Добавить")
 snap("editor")
 shell("input", "swipe", 320, 920, 320, 380, 450)
+tap("Увеличить · Вес")
 snap("sets")
-tap("Отмена")
+tap("Сохранить")
 tap("Начать тренировку")
 tap("Отметить подход 1")
 snap("timer")
 tap("Добавить 15")
 tap("Изменить подход 2")
+tap("Увеличить · Вес")
 snap("log")
 tap("Записать")
 tap("Пропустить отдых")
 snap("workout")
+shell("input", "swipe", 320, 1000, 320, 160, 130)
+snap("saved-sets")
+shell("input", "swipe", 320, 200, 320, 1050, 100)
+time.sleep(1)
 tap("Готово")
 tap("Завершить")
 snap("history")

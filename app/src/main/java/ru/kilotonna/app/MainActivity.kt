@@ -557,7 +557,7 @@ class MainActivity : Activity() {
     }
 
     private fun column()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-    private fun sheet(title:String, content:LinearLayout, submit:String, save:()->Unit) {
+    private fun sheet(title:String, content:LinearLayout, submit:String, fitContent:Boolean=false, save:()->Unit) {
         val dialog=android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val frame=column().apply {
@@ -577,7 +577,7 @@ class MainActivity : Activity() {
         dialog.window?.apply {
             setGravity(Gravity.BOTTOM)
             setBackgroundDrawableResource(android.R.color.transparent)
-            setLayout(-1,(resources.configuration.screenHeightDp*resources.displayMetrics.density*.93f).toInt())
+            setLayout(-1,if(fitContent) ViewGroup.LayoutParams.WRAP_CONTENT else (resources.configuration.screenHeightDp*resources.displayMetrics.density*.93f).toInt())
         }
         dialog.show()
     }
@@ -627,6 +627,7 @@ class MainActivity : Activity() {
         var result=goal
         fun fields() {
             panel.removeAllViews()
+            panel.caption(e.name,16,Palette.muted,true)
             if(previous!=null) panel.addView(quiet("Как в прошлом подходе"){
                 result=previous.copy(setIndex=goal.setIndex,duration=if(e.type.startsWith("cardio")) previous.duration/60 else previous.duration)
                 fields()
@@ -634,7 +635,7 @@ class MainActivity : Activity() {
             panel.parameters(e.type,result){result=it}
         }
         fields()
-        sheet("Подход ${goal.setIndex}",panel,"Записать") {
+        sheet("Подход ${goal.setIndex}",panel,"Записать",fitContent=true) {
             val r=actual(e.type,result)
             saveSet(e,session,r.setIndex,r.reps,r.weight,r.duration,r.distance)
         }
@@ -909,7 +910,7 @@ class MainActivity : Activity() {
         val fields=column().apply { gap(12) }
         fun rebuild() {
             fields.removeAllViews()
-            fields.stepper("Подходы",rows.size.toDouble(),1.0,1.0,max(100,rows.size).toDouble()) {
+            fields.stepper("Количество подходов",rows.size.toDouble(),1.0,1.0,max(100,rows.size).toDouble()) {
                 val size=it.toInt()
                 if(size!=rows.size) {
                     while(rows.size<size) rows.add(rows.last().copy(setIndex=rows.size+1))
