@@ -245,12 +245,13 @@ class MainActivity : Activity() {
     private var selectedDay=weekdayIndex()
     private var currentTab="week"
     private var selectedSession: Long?=null
-    private var timerView: TextView?=null
+    private var timerStrip: LinearLayout?=null
+    private var countdown: Countdown?=null
     private val days=listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс")
     private val timerTick=object:Runnable {
         override fun run() {
             updateTimer()
-            if(timerEnd()>0 && db.setting("timer_fired","0")!="1") handler.postDelayed(this,500)
+            if(timerEnd()>0) handler.postDelayed(this,500)
         }
     }
 
@@ -263,11 +264,11 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putLong("session",selectedSession ?: 0L)
-        outState.putInt("position",if(timerView==null)scroll.scrollY else workoutScroll)
+        outState.putInt("position",scroll.scrollY)
         outState.putString("tab",currentTab)
         outState.putInt("day",selectedDay)
     }
-    override fun onResume() { super.onResume(); if(::db.isInitialized && timerEnd()>0L && timerEnd()<=System.currentTimeMillis() && db.setting("timer_fired","0")!="1") { vibrate();db.setSetting("timer_fired","1") }; handler.removeCallbacks(timerTick);handler.post(timerTick) }
+    override fun onResume() { super.onResume(); handler.removeCallbacks(timerTick);handler.post(timerTick) }
     override fun onPause() { handler.removeCallbacks(timerTick); super.onPause() }
     override fun onDestroy() { handler.removeCallbacks(timerTick);db.close();super.onDestroy() }
 
@@ -276,60 +277,73 @@ class MainActivity : Activity() {
         setContentView(root)
     }
     private var summary: String? = null
-    private var ring: Dial? = null
     private val compact get() = resources.configuration.screenWidthDp < 340
+    private val tones = listOf(Palette.lime,Palette.blue,Palette.purple)
 
-    private inner class Dial(val portions: List<Pair<Int,Int>>, val rest: Boolean) : View(this@MainActivity) {
-        var remaining=1f
-        private val pen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
+    private inner class Countdown : View(this@MainActivity) {
+        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color=Palette.amber
+            typeface=Typeface.MONOSPACE
+            textAlign=android.graphics.Paint.Align.CENTER
         }
-        override fun onDraw(canvas: android.graphics.Canvas) {
-            val r = minOf(width,height)*.5f
-            canvas.translate(width/2f,height/2f)
-            pen.strokeWidth = r*.14f
-            val a = r*.91f
-            val bounds = android.graphics.RectF(-a,-a,a,a)
-            val total = portions.sumOf { it.first.toDouble() }.coerceAtLeast(1.0)
-            var angle = -90f
-            portions.forEachIndexed { index, (count, done) ->
-                val span = (360.0*count/total).toFloat()
-                val gap = minOf(4f,span*.1f)
-                pen.color = Palette.line
-                canvas.drawArc(bounds,angle+gap/2,span-gap,false,pen)
-                pen.color = if(rest) Palette.amber else tones[index%tones.size]
-                canvas.drawArc(bounds,angle+gap/2,(span-gap)*(if(rest)remaining.coerceIn(0f,1f) else done.toFloat()/count),false,pen)
-                angle += span
-            }
-            pen.strokeWidth = dp(1).toFloat()
-            pen.color = Palette.muted
-            repeat(60) {
-                canvas.drawLine(0f,-r*.78f,0f,-r*(if(it%5==0) .7f else .75f),pen)
-                canvas.rotate(6f)
-            }
+        private var digits=""
+        private var fraction=1f
+        fun update(seconds:Long,length:Int) {
+            digits=String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60)
+            contentDescription="Осталось $digits"
+            fraction=(seconds.toFloat()/length).coerceIn(0f,1f)
+            invalidate()
+        }
+        override fun onDraw(canvas:android.graphics.Canvas) {
+            paint.textSize=dp(26).toFloat()
+            val w=width.toFloat()
+            paint.textSize*=minOf(1f,w/paint.measureText(digits).coerceAtLeast(1f))
+            val fm=paint.fontMetrics
+            canvas.drawText(digits,w/2,(height-dp(6)-fm.ascent-fm.descent)/2,paint)
+            val h=dp(4).toFloat()
+            paint.color=0xFF574125.toInt()
+            canvas.drawRoundRect(0f,height-h,w,height.toFloat(),h,h,paint)
+            paint.color=Palette.amber
+            canvas.drawRoundRect(0f,height-h,w*fraction,height.toFloat(),h,h,paint)
         }
     }
-    private val tones = listOf(Palette.lime,Palette.blue,Palette.purple)
-    private fun dial(parts:List<Pair<Int,Int>>, value:String, label:String, rest:Boolean=false) {
-        val frame = android.widget.FrameLayout(this)
-        val size = minOf(if(compact) 148 else 196, resources.configuration.screenWidthDp-40)
-        ring = Dial(parts,rest).also { frame.addView(it) }
-        val center = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
-        val number = text(value,if(compact) 28 else 38,Palette.text,true).apply {
-            fontFeatureSettings="tnum"
-            if(Build.VERSION.SDK_INT>=26) setAutoSizeTextTypeUniformWithConfiguration(14,if(compact)28 else 38,1,android.util.TypedValue.COMPLEX_UNIT_SP)
-            gravity=Gravity.CENTER
-            setSingleLine()
+
+    private fun showRest() {
+        val strip=row().apply {
+            gap(6)
+            background=shape(0xFF231C11.toInt(),0xFF48381F.toInt(),22)
+            setPadding(dp(10),dp(6),dp(8),dp(6))
         }
-        if(rest) timerView=number
-        center.addView(number,dp(size*2/3),dp(size/4))
-        center.addView(text(label,13,Palette.muted))
-        frame.addView(center)
-        body.addView(frame,LinearLayout.LayoutParams(dp(size),dp(size)).apply { gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(12),0,dp(16)) })
+        val clock=column()
+        clock.addView(text("Отдых",12,Palette.amber,true).apply { gravity=Gravity.CENTER })
+        countdown=Countdown().also { clock.addView(it,-1,dp(36)) }
+        strip.addView(clock,share())
+        fun control(label:String,description:String,action:()->Unit) {
+            strip.addView(button(label,0xFF413322.toInt(),Palette.amber,action).apply {
+                contentDescription=description
+                setPadding(0,0,0,0)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,18f)
+            },dp(48),dp(48))
+        }
+        control("−15","Уменьшить отдых на 15 секунд"){adjustRest(-15)}
+        control("+15","Добавить 15 секунд отдыха"){adjustRest(15)}
+        control("×","Пропустить отдых"){stopRest()}
+        root.addView(strip,0,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(8),dp(12),0) })
+        timerStrip=strip
+        strip.alpha=0f
+        strip.translationY=-dp(12).toFloat()
+        strip.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        handler.removeCallbacks(timerTick)
+        timerTick.run()
+    }
+
+    private fun LinearLayout.gap(size:Int) {
+        dividerDrawable=GradientDrawable().apply { setColor(Color.TRANSPARENT);setSize(dp(size),dp(size)) }
+        showDividers=LinearLayout.SHOW_DIVIDER_MIDDLE
     }
     private fun row() = LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
     private fun share() = LinearLayout.LayoutParams(0,-2,1f)
-    private fun quiet(label:String, action:()->Unit) = button(label,Palette.surface,Palette.text,action)
+    private fun quiet(label:String, action:()->Unit) = button(label,Palette.line,Palette.text,action)
     private fun primary(label:String, action:()->Unit) {
         root.addView(actionButton(label,Palette.lime,action),LinearLayout.LayoutParams(-1,-2).apply {
             setMargins(dp(16),dp(8),dp(16),dp(8))
@@ -338,10 +352,10 @@ class MainActivity : Activity() {
     private fun heading(label:String) { body.addView(text(label,if(compact)26 else 32,Palette.text,true,0,8,0,12)) }
     private fun render() {
         root.removeAllViews()
-        timerView=null
-        ring=null
+        timerStrip=null
+        countdown=null
         scroll=ScrollView(this).apply { isFillViewport=true }
-        body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(12),dp(16),dp(12)) }
+        body=column().apply { gap(12);setPadding(dp(16),dp(12),dp(16),dp(12)) }
         scroll.addView(body)
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         when(currentTab) {
@@ -398,9 +412,9 @@ class MainActivity : Activity() {
             }
             week.addView(item,share().apply { setMargins(dp(1),0,dp(1),0) })
         }
-        body.addView(week,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(16) })
-        body.addView(text(weekdays[selectedDay],24,Palette.text,true,0,20))
-        body.addView(text("Каждую неделю"+if(selectedDay==weekdayIndex())" · сегодня" else "",15,Palette.muted,false,0,4,0,16))
+        body.addView(week)
+        body.addView(text(weekdays[selectedDay],24,Palette.text,true))
+        body.addView(text("Каждую неделю"+if(selectedDay==weekdayIndex())" · сегодня" else "",15,Palette.muted))
         if(active!=null) body.addView(text("Изменения плана будут действовать со следующей тренировки.",14,Palette.amber,false,0,0,0,12))
         if(plan.isEmpty()) {
             body.addView(text("Пока нет упражнений",17,Palette.muted,false,0,12,0,12))
@@ -419,7 +433,7 @@ class MainActivity : Activity() {
         } else {
             val bar=row()
             bar.addView(text("Подходы · ${plan.sumOf { it.sets }}",17,Palette.text,true),share())
-            bar.addView(button("＋ Добавить",Palette.bg,Palette.lime){exerciseForm(selectedDay,null)})
+            bar.addView(button("＋ Добавить",Palette.line,Palette.lime){exerciseForm(selectedDay,null)})
             body.addView(bar)
             card {
                 plan.forEachIndexed { i,e ->
@@ -461,32 +475,12 @@ class MainActivity : Activity() {
         val logs=plan.associate { it.first.id to db.logs(session,it.first.id) }
         val count=logs.values.sumOf { it.size }
         val total=plan.sumOf { it.second.size }
-        val bar=row()
-        bar.addView(button("‹ План",Palette.bg,Palette.lime){ selectedSession=null;render() },share())
-        bar.addView(button("Завершить",Palette.bg,Palette.text){ finishWorkout(session,count,total) })
+        val bar=row().apply { gap(8) }
+        bar.addView(quiet("План"){ selectedSession=null;render() },share())
+        bar.addView(quiet(if(compact || resources.configuration.fontScale>1.15f)"Готово" else "Завершить"){ finishWorkout(session,count,total) },share())
         body.addView(bar)
         val resting=timerEnd()>System.currentTimeMillis() && db.setting("timer_session","")=="$session"
-        if(resting) {
-            val id=db.setting("timer_exercise","").toLongOrNull()
-            val ordinal=db.setting("timer_set","").toIntOrNull()
-            heading("Отдых")
-            dial(listOf(1 to 1),"","осталось",true)
-            val adjust=row()
-            adjust.addView(quiet("−15 с"){adjustRest(-15)},share())
-            adjust.addView(quiet("+15 с"){adjustRest(15)},share())
-            body.addView(adjust)
-            val last=plan.firstOrNull { it.first.id==id }?.first
-            val recorded=id?.let { logs[it] }?.find { it.setIndex==ordinal }
-            if(last!=null && recorded!=null) {
-                body.addView(text("✓ ${last.name} · ${loggedSummary(last,recorded)}",16,Palette.lime,true,0,20))
-                body.addView(button("Отменить подход",Palette.bg,Palette.muted){
-                    undo(session,last.id,recorded.setIndex)
-                })
-            }
-            primary("Пропустить отдых"){stopRest();render()}
-            handler.removeCallbacks(timerTick);handler.post(timerTick)
-            return
-        }
+        if(resting) showRest()
         heading(weekdays[selectedDay])
         body.addView(text("Выполнено · $count из $total",15,Palette.muted,false,0,0,0,12))
         plan.forEach { (e,targets) ->
@@ -540,6 +534,9 @@ class MainActivity : Activity() {
         renderWorkout(session)
     }
     private fun stopRest() {
+        timerStrip?.let { root.removeView(it) }
+        timerStrip=null
+        countdown=null
         db.setSetting("timer_end","0")
         handler.removeCallbacks(timerTick)
     }
@@ -561,14 +558,32 @@ class MainActivity : Activity() {
 
     private fun column()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
     private fun sheet(title:String, content:LinearLayout, submit:String, save:()->Unit) {
-        content.setPadding(dp(16),0,dp(16),dp(12))
-        val scroller=ScrollView(this).apply { addView(content) }
-        AlertDialog.Builder(this).setTitle(title).setView(scroller)
-            .setNegativeButton("Отмена",null).setPositiveButton(submit){_,_->save()}.show().styleDialog()
+        val dialog=android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val frame=column().apply {
+            background=shape(Palette.surface,Palette.line,26)
+            setPadding(dp(16),dp(16),dp(16),dp(12))
+            gap(12)
+        }
+        frame.caption(title,if(compact)21 else 24,Palette.text,true)
+        content.gap(8)
+        content.setPadding(0,0,0,dp(12))
+        frame.addView(ScrollView(this).apply { addView(content) },LinearLayout.LayoutParams(-1,0,1f))
+        val actions=row().apply { gap(8) }
+        actions.addView(quiet("Отмена"){dialog.dismiss()},share())
+        actions.addView(actionButton(submit,Palette.lime){dialog.dismiss();save()},LinearLayout.LayoutParams(0,-2,1.5f))
+        frame.addView(actions)
+        dialog.setContentView(frame)
+        dialog.window?.apply {
+            setGravity(Gravity.BOTTOM)
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setLayout(-1,(resources.configuration.screenHeightDp*resources.displayMetrics.density*.93f).toInt())
+        }
+        dialog.show()
     }
     private fun LinearLayout.stepper(label:String,initial:Double,step:Double,min:Double,limit:Double=100000.0,change:(Double)->Unit) {
         caption(label,14,Palette.muted,false,0,12,0,4)
-        val line=row()
+        val line=row().apply { gap(8) }
         var value=initial.coerceAtLeast(min)
         lateinit var number:Button
         fun set(v:Double) {
@@ -576,7 +591,7 @@ class MainActivity : Activity() {
             number.text=value.clean().replace('.',',')
             change(value)
         }
-        number=button("",Palette.surface,Palette.lime) {
+        number=button("",Palette.bg,Palette.lime) {
             val input=EditText(this@MainActivity).apply {
                 inputType=InputType.TYPE_CLASS_NUMBER or (if(step%1.0!=0.0) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
                 setText(value.clean());selectAll()
@@ -639,18 +654,26 @@ class MainActivity : Activity() {
             .setMessage(rows.joinToString("\n") { "${it.setIndex}. ${loggedSummary(e,actual(e.type,it))}" })
             .setNegativeButton("Отмена",null).setPositiveButton("Применить"){_,_->db.savePlan(e,rows);render()}.show().styleDialog()
     }
-    private fun startRest(e:Exercise) { if(e.rest<=0){stopRest();return}; db.setSetting("timer_length",e.rest.toString()); db.setSetting("timer_end",(System.currentTimeMillis()+e.rest*1000L).toString());db.setSetting("timer_fired","0") }
+    private fun startRest(e:Exercise) { if(e.rest<=0){stopRest();return}; db.setSetting("timer_length",e.rest.toString()); db.setSetting("timer_end",(System.currentTimeMillis()+e.rest*1000L).toString()) }
     private fun timerEnd()=db.setting("timer_end","0").toLongOrNull()?:0L
-    private fun updateTimer() { val end=timerEnd();if(end<=0){timerView?.text="";return};val left=max(0L,(end-System.currentTimeMillis()+999)/1000);timerView?.text=String.format(Locale.US,"%02d:%02d",left/60,left%60);if(timerView!=null) {
-            val length=db.setting("timer_length","1").toIntOrNull()?.coerceAtLeast(1) ?: 1
-            if(left>0) {
-                val dial=ring
-                dial?.remaining=left.toFloat()/length
-                dial?.invalidate()
-            }
+    private fun updateTimer() {
+        val end=timerEnd()
+        if(end<=0) return
+        val left=max(0L,(end-System.currentTimeMillis()+999)/1000)
+        if(left==0L) {
+            vibrate()
+            stopRest()
+            return
         }
-        if(left==0L && db.setting("timer_fired","0")!="1"){vibrate();db.setSetting("timer_fired","1")};if(left==0L && timerView!=null){stopRest();render()} }
-    private fun adjustRest(seconds:Int){db.setSetting("timer_length",max(1,(db.setting("timer_length","1").toInt()+seconds)).toString());db.setSetting("timer_end",(max(System.currentTimeMillis(),timerEnd())+seconds*1000L).toString());db.setSetting("timer_fired","0");render()}
+        countdown?.update(left,db.setting("timer_length","1").toInt().coerceAtLeast(1))
+    }
+    private fun adjustRest(seconds:Int) {
+        val end=timerEnd()+seconds*1000L
+        if(end<=System.currentTimeMillis()) { stopRest();return }
+        db.setSetting("timer_length",max(1,db.setting("timer_length","1").toInt()+seconds).toString())
+        db.setSetting("timer_end",end.toString())
+        updateTimer()
+    }
     private fun vibrate(){if(db.setting("haptics","true")=="true"){val v=getSystemService(VIBRATOR_SERVICE) as Vibrator;if(Build.VERSION.SDK_INT>=26){v.vibrate(VibrationEffect.createOneShot(120,VibrationEffect.DEFAULT_AMPLITUDE))}else{@Suppress("DEPRECATION") v.vibrate(120)}}}
 
     private val month=Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH,1) }
@@ -668,11 +691,11 @@ class MainActivity : Activity() {
         val prefix=date(month.timeInMillis,"yyyy-MM")
         val bar=row()
         fun move(n:Int) { month.add(Calendar.MONTH,n);selectedDate="";summary=null;render() }
-        bar.addView(quiet("‹"){move(-1)}.apply { contentDescription="Предыдущий месяц" })
+        bar.addView(quiet("‹"){move(-1)}.apply { contentDescription="Предыдущий месяц" },dp(48),-2)
         bar.addView(text(date(month.timeInMillis,"LLLL yyyy"),17,Palette.text,true).apply { gravity=Gravity.CENTER },share())
-        bar.addView(quiet("›"){move(1)}.apply { contentDescription="Следующий месяц" })
+        bar.addView(quiet("›"){move(1)}.apply { contentDescription="Следующий месяц" },dp(48),-2)
         body.addView(bar)
-        val panel=column()
+        val panel=column().apply { gap(4) }
         val offset=(month.get(Calendar.DAY_OF_WEEK)+5)%7
         val n=month.getActualMaximum(Calendar.DAY_OF_MONTH)
         val header=row()
@@ -736,7 +759,7 @@ class MainActivity : Activity() {
                         contentDescription="$key · подходы $count"
                         if(count>0) typeface=Typeface.DEFAULT_BOLD
                     }
-                    week.addView(cell,share().apply { setMargins(dp(1),dp(1),dp(1),dp(1)) })
+                    week.addView(cell,share().apply { setMargins(dp(2),0,dp(2),0) })
                 }
             }
             panel.addView(week)
@@ -821,14 +844,14 @@ class MainActivity : Activity() {
         card {
             caption("Шаг блинов",17,Palette.text,true)
             caption("Для округления веса",14,Palette.muted,false,0,4,0,12)
-            val choices=row()
+            val choices=row().apply { gap(6) }
             val small=compact || resources.configuration.fontScale>1.2f
             if(small) choices.orientation=LinearLayout.VERTICAL
             val step=db.setting("plate_step","2.5")
             listOf("0.5","1.25","2.5").forEach { value ->
                 val selected=value==step
                 val choice=button(value.replace('.',',')+" кг",
-                    if(selected) Palette.lime else Palette.surface,
+                    if(selected) Palette.lime else Palette.line,
                     if(selected) Palette.bg else Palette.text) {
                     db.setSetting("plate_step",value)
                     render()
@@ -862,12 +885,14 @@ class MainActivity : Activity() {
         var percent=base.progress
         val rows=db.targets(base).toMutableList()
         val panel=column()
-        val name=quiet(title){}
+        panel.caption(weekdays[day]+" · каждую неделю",14,Palette.muted)
+        panel.caption("Упражнение",15,Palette.text,true,0,8)
+        val name=quiet("$title   ▾"){}
         lateinit var selectType:(Int)->Unit
         name.setOnClickListener {
             AlertDialog.Builder(this).setTitle("Упражнение").setItems((templates+"Своё название").toTypedArray()){_,n->
                 if(n<templates.size) {
-                    title=templates[n];name.text=title
+                    title=templates[n];name.text="$title   ▾"
                     if(existing==null) {
                         val index=when(n){4->1;5->2;6,7->3;else->0}
                         selectType(index)
@@ -875,14 +900,13 @@ class MainActivity : Activity() {
                 } else {
                     val input=EditText(this).apply { hint="Название";setSingleLine();if(existing!=null)setText(title) }
                     AlertDialog.Builder(this).setView(input).setPositiveButton("Готово"){_,_->
-                        input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { title=it;name.text=title }
+                        input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { title=it;name.text="$title   ▾" }
                     }.setNegativeButton("Отмена",null).show()
                 }
             }.show().styleDialog()
         }
         panel.addView(name)
-        val fields=column()
-        var separate=rows.map { it.copy(setIndex=0) }.distinct().size>1
+        val fields=column().apply { gap(12) }
         fun rebuild() {
             fields.removeAllViews()
             fields.stepper("Подходы",rows.size.toDouble(),1.0,1.0,max(100,rows.size).toDouble()) {
@@ -893,11 +917,6 @@ class MainActivity : Activity() {
                     rebuild()
                 }
             }
-            if(rows.size>1) fields.addView(quiet(if(separate)"Повторить первый во всех" else "Настроить по подходам"){
-                separate=!separate
-                if(!separate) rows.indices.forEach { rows[it]=rows.first().copy(setIndex=it+1) }
-                rebuild()
-            })
             if(rows.size>1 && type in listOf("weight","cardio_time","timed")) {
                 val label=when(type) {
                     "weight" -> "+${plate.clean()} кг"
@@ -911,44 +930,53 @@ class MainActivity : Activity() {
                         rows[i]=if(type=="weight") r.copy(weight=first.weight+plate*i)
                             else r.copy(duration=first.duration+i*(if(type=="timed")5 else 1))
                     }
-                    separate=true
                     rebuild()
                 })
             }
-            for(i in 0 until (if(separate)rows.size else 1)) {
-                if(separate) fields.caption("Подход ${i+1}",17,Palette.text,true,0,16)
-                fields.parameters(type,rows[i]) { value ->
-                    if(separate) rows[i]=value
-                    else rows.indices.forEach { rows[it]=value.copy(setIndex=it+1) }
+            rows.indices.forEach { i ->
+                val group=column().apply {
+                    background=shape(Palette.raised,Palette.line,20)
+                    setPadding(dp(12),dp(12),dp(12),dp(14))
+                    caption("Подход ${i+1}",17,Palette.lime,true)
+                    parameters(type,rows[i]) { value -> rows[i]=value }
                 }
+                fields.addView(group)
             }
         }
-        val kind=quiet(typeNames[typeIds.indexOf(type)]){}
+        val kind=quiet(typeNames[typeIds.indexOf(type)]+"   ▾"){}
         selectType={ i ->
-            type=typeIds[i];kind.text=typeNames[i]
+            type=typeIds[i];kind.text=typeNames[i]+"   ▾"
             rebuild()
         }
         kind.setOnClickListener {
             AlertDialog.Builder(this).setTitle("Тип нагрузки").setItems(typeNames.toTypedArray()){_,i->selectType(i)}.show()
         }
+        panel.caption("Тип нагрузки",15,Palette.text,true,0,8)
         panel.addView(kind)
         panel.addView(fields)
         rebuild()
         panel.stepper("Отдых, с",rest.toDouble(),15.0,0.0){rest=it.toInt()}
         panel.stepper("Прогрессия, %",percent,0.5,0.5){percent=it}
-        sheet(weekdays[day]+" · каждую неделю",panel,"Сохранить") {
+        sheet(if(existing==null)"Новое упражнение" else "Изменить упражнение",panel,"Сохранить") {
             val metric=when(type){"weight"->"weight";"bodyweight"->"reps";"cardio_distance"->"distance";else->"duration"}
             db.savePlan(base.copy(name=title,type=type,rest=rest,progress=percent,progressMetric=metric),rows)
             render()
         }
     }
     private fun actionButton(label:String,color:Int,action:()->Unit):Button=button(label,color,Palette.bg,action).apply{minHeight=dp(56);textSize=17f;typeface=Typeface.create("sans-serif-medium",0)}
-    private fun button(label:String,color:Int,textColor:Int,action:()->Unit):Button=Button(this).apply{text=label;setTextColor(textColor);textSize=16f;isAllCaps=false;minHeight=dp(48);minWidth=dp(44);background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33AAAAAA),shape(color,color,24),null);setPadding(dp(8),0,dp(8),0);setOnClickListener{action()} }
+    private fun button(label:String,color:Int,textColor:Int,action:()->Unit):Button=Button(this).apply{text=label;setTextColor(textColor);textSize=16f;isAllCaps=false;gravity=Gravity.CENTER;minHeight=dp(48);minWidth=dp(44);background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33AAAAAA),shape(color,color,24),null);setPadding(dp(8),0,dp(8),0);setOnClickListener{action()} }
     private fun text(value:String,size:Int,color:Int,bold:Boolean=false,l:Int=0,t:Int=0,r:Int=0,b:Int=0):TextView=TextView(this).apply{text=value;textSize=size.toFloat();setTextColor(color);if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);setPadding(dp(l),dp(t),dp(r),dp(b));includeFontPadding=true}
     private fun LinearLayout.caption(value:String,size:Int,color:Int,bold:Boolean=false,l:Int=0,t:Int=0,r:Int=0,b:Int=0) {
         addView(this@MainActivity.text(value,size,color,bold,l,t,r,b))
     }
-    private fun card(content:LinearLayout.()->Unit) {val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(Palette.surface,Palette.surface,24);content()};val lp=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)};body.addView(panel,lp)}
+    private fun card(content:LinearLayout.()->Unit) {
+        body.addView(column().apply {
+            gap(8)
+            setPadding(dp(14),dp(14),dp(14),dp(14))
+            background=shape(Palette.surface,Palette.surface,24)
+            content()
+        })
+    }
     private fun shape(color:Int,stroke:Int,radius:Int):GradientDrawable=GradientDrawable().apply{setColor(color);setCornerRadius(dp(radius).toFloat());if(stroke!=color)setStroke(dp(1),stroke)}
     private fun typeColor(type:String)=when(type){"weight","bodyweight"->Palette.lime;"timed"->Palette.amber;else->Palette.blue}
     private fun exerciseSummary(e:Exercise):String {

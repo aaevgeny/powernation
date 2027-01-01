@@ -57,3 +57,29 @@ jobs:
             --target "$GITHUB_SHA" --prerelease \
             --title "Танкер · Android №${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
             --notes "Скачайте Tanker.apk для Android 6 и новее. Тестовая сборка с debug-подписью. Ключ может отличаться от предыдущей сборки. Удаление приложения стирает локальные данные. Исходный коммит — $GITHUB_SHA."
+
+  screens:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tanker-debug
+          path: apk
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          disable-animations: true
+          script: python3 .github/screens.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-preview
+          path: screens/
