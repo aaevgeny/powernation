@@ -53,7 +53,9 @@ private data class Exercise(
 private data class SetLog(val setIndex: Int, val reps: Int, val weight: Double, val duration: Int, val distance: Double)
 private data class Session(val id: Long, val day: Int, val startedAt: Long, val finishedAt: Long)
 
-private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonna.db", null, 1) {
+private data class ResultRow(val session:Long,val time:Long,val end:Long,val title:String,val kind:String,val r:SetLog)
+
+private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonna.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE exercises(id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL, sets INTEGER NOT NULL, reps INTEGER NOT NULL, weight REAL NOT NULL, duration INTEGER NOT NULL, distance REAL NOT NULL, rest INTEGER NOT NULL, progress REAL NOT NULL, progress_metric TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, day INTEGER NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL DEFAULT 0)")
@@ -61,11 +63,64 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
         db.execSQL("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execSQL("CREATE INDEX idx_exercises_day ON exercises(day, position)")
         db.execSQL("CREATE INDEX idx_logs_session ON set_logs(session_id, exercise_id, set_index)")
+        addTrainingData(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    private fun addTrainingData(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE set_logs ADD COLUMN title TEXT")
+        db.execSQL("ALTER TABLE set_logs ADD COLUMN kind TEXT")
+        db.execSQL("""UPDATE set_logs SET
+            title=(SELECT name FROM exercises WHERE id=set_logs.exercise_id),
+            kind=(SELECT type FROM exercises WHERE id=set_logs.exercise_id)""")
+        db.execSQL("""CREATE TRIGGER snapshot AFTER INSERT ON set_logs BEGIN
+            UPDATE set_logs SET title=(SELECT name FROM exercises WHERE id=NEW.exercise_id),
+                kind=(SELECT type FROM exercises WHERE id=NEW.exercise_id) WHERE id=NEW.id;
+            END""")
+        db.execSQL("""CREATE TABLE targets(exercise_id INTEGER, ordinal INTEGER, reps INTEGER,
+            weight REAL, duration INTEGER, distance REAL, PRIMARY KEY(exercise_id,ordinal))""")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion:Int, newVersion:Int) {
+        if(oldVersion<2) addTrainingData(db)
+    }
 
+    fun targets(e:Exercise):List<SetLog> {
+        val result=mutableListOf<SetLog>()
+        readableDatabase.rawQuery("SELECT ordinal,reps,weight,duration,distance FROM targets WHERE exercise_id=? ORDER BY ordinal",arrayOf(e.id.toString())).use {
+            while(it.moveToNext()) result.add(SetLog(it.getInt(0),it.getInt(1),it.getDouble(2),it.getInt(3),it.getDouble(4)))
+        }
+        return result.ifEmpty { List(e.sets) { SetLog(it+1,e.reps,e.weight,e.duration,e.distance) } }
+    }
+
+    fun savePlan(e:Exercise, rows:List<SetLog>) {
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            val first=rows.first()
+            val id=saveExercise(e.copy(sets=rows.size,reps=first.reps,weight=first.weight,duration=first.duration,distance=first.distance))
+            check(id>0)
+            db.delete("targets","exercise_id=?",arrayOf(id.toString()))
+            rows.forEachIndexed { i,r ->
+                db.execSQL("INSERT INTO targets VALUES(?,?,?,?,?,?)",arrayOf<Any>(id,i+1,r.reps,r.weight,r.duration,r.distance))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun results():List<ResultRow> {
+        val rows=mutableListOf<ResultRow>()
+        readableDatabase.rawQuery("""SELECT s.id,s.started_at,s.finished_at,l.title,l.kind,
+            l.set_index,l.reps,l.weight,l.duration,l.distance FROM sessions s
+            JOIN set_logs l ON l.session_id=s.id WHERE s.finished_at>0
+            ORDER BY s.started_at,l.exercise_id,l.set_index""",null).use {
+            while(it.moveToNext()) rows.add(ResultRow(it.getLong(0),it.getLong(1),it.getLong(2),
+                it.getString(3) ?: "Удалённое упражнение",it.getString(4) ?: "unknown",
+                SetLog(it.getInt(5),it.getInt(6),it.getDouble(7),it.getInt(8),it.getDouble(9))))
+        }
+        return rows
+    }
     fun seed(day: Int) {
-        if (allExercises().isNotEmpty()) return
+        if (setting("seeded","0")=="1") return
+        setSetting("seeded","1")
+        if (allExercises().isNotEmpty() || history().isNotEmpty()) return
         saveExercise(Exercise(0, day, "Жим лёжа", "weight", 4, 8, 60.0, 0, 0.0, 90, 5.0, "weight"))
         saveExercise(Exercise(0, day, "Тяга верхнего блока", "weight", 3, 10, 45.0, 0, 0.0, 75, 5.0, "weight"))
         saveExercise(Exercise(0, day, "Планка", "timed", 3, 0, 0.0, 45, 0.0, 45, 5.0, "duration"))
@@ -104,7 +159,7 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
     fun undoLast(session: Long, exercise: Long) { writableDatabase.delete("set_logs", "id=(SELECT id FROM set_logs WHERE session_id=? AND exercise_id=? ORDER BY set_index DESC LIMIT 1)", arrayOf(session.toString(),exercise.toString())) }
     fun finish(session: Long) { writableDatabase.update("sessions", ContentValues().apply { put("finished_at",System.currentTimeMillis()) }, "id=?", arrayOf(session.toString())) }
     fun history(): List<Session> {
-        val out=mutableListOf<Session>(); val c=readableDatabase.rawQuery("SELECT id,day,started_at,finished_at FROM sessions ORDER BY started_at DESC LIMIT 40",null)
+        val out=mutableListOf<Session>(); val c=readableDatabase.rawQuery("SELECT id,day,started_at,finished_at FROM sessions ORDER BY started_at DESC",null)
         c.use { while(it.moveToNext()) out.add(Session(it.getLong(0),it.getInt(1),it.getLong(2),it.getLong(3))) }; return out
     }
     fun setting(key: String, default: String): String { val c=readableDatabase.rawQuery("SELECT value FROM settings WHERE key=?", arrayOf(key)); c.use { return if(it.moveToFirst()) it.getString(0) else default } }
@@ -161,6 +216,20 @@ class MainActivity : Activity() {
             style = android.graphics.Paint.Style.STROKE
         }
         override fun onDraw(canvas: android.graphics.Canvas) {
+            if(rest) {
+                val inset=dp(6).toFloat()
+                val rect=android.graphics.RectF(inset,inset,width-inset,height-inset)
+                pen.strokeWidth=dp(7).toFloat()
+                pen.color=Palette.line
+                val path=android.graphics.Path().apply { addRoundRect(rect,rect.height()/2,rect.height()/2,android.graphics.Path.Direction.CW) }
+                canvas.drawPath(path,pen)
+                val measure=android.graphics.PathMeasure(path,true)
+                val part=android.graphics.Path()
+                measure.getSegment(0f,measure.length*remaining.coerceIn(0f,1f),part,true)
+                pen.color=Palette.amber
+                canvas.drawPath(part,pen)
+                return
+            }
             val r = minOf(width,height)*.5f
             canvas.translate(width/2f,height/2f)
             pen.strokeWidth = r*.14f
@@ -198,10 +267,10 @@ class MainActivity : Activity() {
             setSingleLine()
         }
         if(rest) timerView=number
-        center.addView(number,dp(size*2/3),dp(size/4))
+        center.addView(number,if(rest)-1 else dp(size*2/3),if(rest)dp(52) else dp(size/4))
         center.addView(text(label,13,Palette.muted))
         frame.addView(center)
-        body.addView(frame,LinearLayout.LayoutParams(dp(size),dp(size)).apply { gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(12),0,dp(16)) })
+        body.addView(frame,LinearLayout.LayoutParams(if(rest)-1 else dp(size),if(rest)dp(112) else dp(size)).apply { gravity=Gravity.CENTER_HORIZONTAL;setMargins(0,dp(12),0,dp(16)) })
     }
     private fun row() = LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
     private fun share() = LinearLayout.LayoutParams(0,-2,1f)
@@ -222,17 +291,18 @@ class MainActivity : Activity() {
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         when(currentTab) {
             "history" -> { heading("История"); historyScreen() }
+            "profile" -> { heading("Профиль");profile() }
             "settings" -> { heading("Настройки"); settingsScreen() }
             else -> selectedSession?.let { workoutContent(it) } ?: home()
         }
         if(selectedSession==null) {
             val nav=row()
-            listOf("week" to "План","history" to "История","settings" to "Настройки").forEach { (key,title) ->
+            listOf("week" to "План","history" to "История","profile" to "Профиль").forEach { (key,title) ->
                 val selected=currentTab==key
                 val symbol=when(key) {
                     "week" -> R.drawable.ic_plan
                     "history" -> R.drawable.ic_history
-                    else -> R.drawable.ic_options
+                    else -> R.drawable.ic_profile
                 }
                 nav.addView(button(title,if(selected) Palette.line else Palette.bg,if(selected) Palette.lime else Palette.muted) {
                     currentTab=key; summary=null; render()
@@ -340,10 +410,11 @@ class MainActivity : Activity() {
             heading(e.name)
             dial(listOf(e.sets to minOf(done,e.sets)),"$done/${e.sets}","подходов")
             if(done<e.sets) {
-                val goal=loggedSummary(e,SetLog(0,e.reps,e.weight,if(e.type.startsWith("cardio")) e.duration*60 else e.duration,e.distance))
-                body.addView(quiet("$goal  ·  Изменить"){ logSet(e,session,done+1) })
+                val target=db.targets(e)[done]
+                val goal=actual(e.type,target)
+                body.addView(quiet("${loggedSummary(e,goal)}  ·  Изменить"){ logSet(e,session,target,entries.lastOrNull()) })
                 primary("Отметить подход ${done+1}") {
-                    saveSet(e,session,done+1,e.reps,e.weight,if(e.type.startsWith("cardio")) e.duration*60 else e.duration,e.distance)
+                    saveSet(e,session,done+1,goal.reps,goal.weight,goal.duration,goal.distance)
                 }
             } else if(next!=null) primary("Следующее упражнение"){focusId=next.id;render()}
             else primary("Завершить тренировку"){finishWorkout(session,count,plan.sumOf { it.sets })}
@@ -370,33 +441,97 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Завершить тренировку?").setMessage("Подходы · $count из $total")
             .setNegativeButton("Вернуться",null).setPositiveButton("Завершить"){_,_->
                 stopRest();db.finish(id);selectedSession=null;focusId=0
-                summary="Выполнено подходов · $count из $total"
+                selectedDate="";month.timeInMillis=System.currentTimeMillis();month.set(Calendar.DAY_OF_MONTH,1)
+                summary="Подходы · $count из $total   Поднято · ${tons(db.results().filter { it.session==id })}"
                 currentTab="history";render()
             }.show().styleDialog()
     }
     override fun onBackPressed() {
+        if(currentTab=="settings") { currentTab="profile";render();return }
         if(selectedSession!=null || currentTab!="week") {
             selectedSession=null;currentTab="week";summary=null;render()
         } else super.onBackPressed()
     }
 
-    private fun logSet(e:Exercise,session:Long,set:Int) {
-        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),0)}
-        val inputs=mutableListOf<Pair<String,EditText>>()
-        fun field(label:String,value:String,decimal:Boolean=false) { val edit=EditText(this).apply{setText(value);setTextColor(Palette.text);setHintTextColor(Palette.muted);hint=label;inputType=if(decimal) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_NUMBER;setSingleLine(true)};box.addView(TextView(this).apply{text=label;textSize=12f;setTextColor(Palette.muted)});box.addView(edit);inputs.add(label to edit) }
-        when(e.type){"weight"->{field("Повторы",e.reps.toString());field("Вес, кг",e.weight.clean(),true)};"bodyweight"->field("Повторы",e.reps.toString());"timed"->field("Время, сек",e.duration.toString());"cardio_time"->field("Время, мин",e.duration.toString());else->{field("Дистанция, км",e.distance.clean(),true);field("Время, мин",e.duration.toString())}}
-        AlertDialog.Builder(this).setTitle("Подход $set · ${e.name}").setView(box).setNegativeButton("Отмена",null).setPositiveButton("Сохранить") { _,_->
-            fun n(label:String,default:Double=0.0)=inputs.firstOrNull{it.first==label}?.second?.text?.toString()?.replace(',','.')?.toDoubleOrNull()?:default
-            val reps=n("Повторы",e.reps.toDouble()).toInt();val weight=n("Вес, кг",e.weight);val duration=n("Время, сек",e.duration.toDouble()).toInt().let { if(e.type=="cardio_time"||e.type=="cardio_distance") (n("Время, мин",e.duration.toDouble())*60).toInt() else it };val distance=n("Дистанция, км",e.distance)
-            saveSet(e,session,set,reps,weight,duration,distance)
-        }.show().styleDialog()
+    private fun column()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+    private fun sheet(title:String, content:LinearLayout, submit:String, save:()->Unit) {
+        content.setPadding(dp(16),0,dp(16),dp(12))
+        val scroller=ScrollView(this).apply { addView(content) }
+        AlertDialog.Builder(this).setTitle(title).setView(scroller)
+            .setNegativeButton("Отмена",null).setPositiveButton(submit){_,_->save()}.show().styleDialog()
+    }
+    private fun LinearLayout.stepper(label:String,initial:Double,step:Double,min:Double,limit:Double=100000.0,change:(Double)->Unit) {
+        caption(label,14,Palette.muted,false,0,12,0,4)
+        val line=row()
+        var value=initial.coerceAtLeast(min)
+        lateinit var number:Button
+        fun set(v:Double) {
+            value=(round(v*100)/100).coerceIn(min,limit)
+            number.text=value.clean().replace('.',',')
+            change(value)
+        }
+        number=button("",Palette.surface,Palette.lime) {
+            val input=EditText(this@MainActivity).apply {
+                inputType=InputType.TYPE_CLASS_NUMBER or (if(step%1.0!=0.0) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
+                setText(value.clean());selectAll()
+            }
+            val dialog=AlertDialog.Builder(this@MainActivity).setTitle(label).setView(input)
+                .setNegativeButton("Отмена",null).setPositiveButton("Готово",null).show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val v=input.text.toString().replace(',','.').toDoubleOrNull()
+                if(v!=null && v in min..limit && (step%1.0!=0.0 || v%1.0==0.0)) {
+                    set(v);dialog.dismiss()
+                } else input.error="Проверь значение"
+            }
+        }
+        set(value)
+        line.addView(quiet("−"){set(value-step)}.apply { contentDescription="Уменьшить · $label" },dp(52),-2)
+        line.addView(number,share())
+        line.addView(quiet("+"){set(value+step)}.apply { contentDescription="Увеличить · $label" },dp(52),-2)
+        addView(line)
+    }
+    private val plate get()=db.setting("plate_step","2.5").toDoubleOrNull() ?: 2.5
+    private fun LinearLayout.parameters(type:String,initial:SetLog,change:(SetLog)->Unit) {
+        var r=initial
+        fun update(new:SetLog) { r=new;change(r) }
+        if(type=="weight") stepper("Вес, кг",r.weight,plate,0.0){update(r.copy(weight=it))}
+        if(type=="weight"||type=="bodyweight") stepper("Повторы",r.reps.toDouble(),1.0,1.0){update(r.copy(reps=it.toInt()))}
+        if(type=="timed") stepper("Время, с",r.duration.toDouble(),5.0,1.0){update(r.copy(duration=it.toInt()))}
+        if(type.startsWith("cardio")) stepper("Время, мин",r.duration.toDouble(),1.0,1.0){update(r.copy(duration=it.toInt()))}
+        if(type=="cardio_distance") stepper("Дистанция, км",r.distance,0.1,0.01){update(r.copy(distance=it))}
+    }
+    private fun actual(type:String,r:SetLog)=if(type.startsWith("cardio")) r.copy(duration=r.duration*60) else r
+    private fun logSet(e:Exercise,session:Long,goal:SetLog,previous:SetLog?) {
+        val panel=column()
+        var result=goal
+        fun fields() {
+            panel.removeAllViews()
+            if(previous!=null) panel.addView(quiet("Как в прошлом подходе"){
+                result=previous.copy(setIndex=goal.setIndex,duration=if(e.type.startsWith("cardio")) previous.duration/60 else previous.duration)
+                fields()
+            })
+            panel.parameters(e.type,result){result=it}
+        }
+        fields()
+        sheet("Подход ${goal.setIndex}",panel,"Записать") {
+            val r=actual(e.type,result)
+            saveSet(e,session,r.setIndex,r.reps,r.weight,r.duration,r.distance)
+        }
     }
     private fun progress(e:Exercise) {
-        val step=db.setting("plate_step","2.5").toDoubleOrNull()?:2.5
-        val updated=when(e.type){"weight"-> e.copy(weight=max(e.weight+step,round((e.weight*(1+e.progress/100.0))/step)*step));"bodyweight"->e.copy(reps=max(e.reps+1,kotlin.math.ceil(e.reps*(1+e.progress/100.0)).toInt()));"timed"->e.copy(duration=e.duration+max(5,(e.duration*e.progress/100.0).toInt().coerceAtLeast(5)));"cardio_time"->e.copy(duration=e.duration+max(1,(e.duration*e.progress/100.0).toInt().coerceAtLeast(1)));else->e.copy(distance=e.distance+max(.05,e.distance*e.progress/100.0))}
-        val old=when(e.type){"weight"->"${e.weight.clean()} кг";"bodyweight"->"${e.reps} повторов";"timed"->"${e.duration} сек";"cardio_time"->"${e.duration} мин";else->"${e.distance.clean()} км"}
-        val next=when(e.type){"weight"->"${updated.weight.clean()} кг";"bodyweight"->"${updated.reps} повторов";"timed"->"${updated.duration} сек";"cardio_time"->"${updated.duration} мин";else->"${updated.distance.clean()} км"}
-        AlertDialog.Builder(this).setTitle("Прогрессия · ${e.name}").setMessage("$old  →  $next\n\nСледующая цель будет сохранена в плане.").setNegativeButton("Отмена",null).setPositiveButton("Применить") { _,_->db.saveExercise(updated);render() }.show().styleDialog()
+        val factor=1+e.progress/100
+        val rows=db.targets(e).map { r ->
+            when(e.type) {
+                "weight" -> r.copy(weight=max(r.weight+plate,round(r.weight*factor/plate)*plate))
+                "bodyweight" -> r.copy(reps=max(r.reps+1,kotlin.math.ceil(r.reps*factor).toInt()))
+                "timed" -> r.copy(duration=max(r.duration+5,round(r.duration*factor).toInt()))
+                "cardio_time" -> r.copy(duration=max(r.duration+1,round(r.duration*factor).toInt()))
+                else -> r.copy(distance=max(r.distance+.05,round(r.distance*factor*100)/100))
+            }
+        }
+        AlertDialog.Builder(this).setTitle("Новые цели · ${e.name}")
+            .setMessage(rows.joinToString("\n") { "${it.setIndex}. ${loggedSummary(e,actual(e.type,it))}" })
+            .setNegativeButton("Отмена",null).setPositiveButton("Применить"){_,_->db.savePlan(e,rows);render()}.show().styleDialog()
     }
     private fun startRest(e:Exercise) { if(e.rest<=0){stopRest();return}; db.setSetting("timer_length",e.rest.toString()); db.setSetting("timer_end",(System.currentTimeMillis()+e.rest*1000L).toString());db.setSetting("timer_fired","0") }
     private fun timerEnd()=db.setting("timer_end","0").toLongOrNull()?:0L
@@ -412,18 +547,135 @@ class MainActivity : Activity() {
     private fun adjustRest(seconds:Int){db.setSetting("timer_length",max(1,(db.setting("timer_length","1").toInt()+seconds)).toString());db.setSetting("timer_end",(max(System.currentTimeMillis(),timerEnd())+seconds*1000L).toString());db.setSetting("timer_fired","0");render()}
     private fun vibrate(){if(db.setting("haptics","true")=="true"){val v=getSystemService(VIBRATOR_SERVICE) as Vibrator;if(Build.VERSION.SDK_INT>=26){v.vibrate(VibrationEffect.createOneShot(120,VibrationEffect.DEFAULT_AMPLITUDE))}else{@Suppress("DEPRECATION") v.vibrate(120)}}}
 
+    private val month=Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH,1) }
+    private var selectedDate=""
+    private var chartKey:Pair<String,String>?=null
+    private fun date(time:Long,format:String)=SimpleDateFormat(format,Locale("ru")).format(Date(time))
+    private fun tons(rows:List<ResultRow>):String {
+        val kg=rows.sumOf { if(it.kind=="weight") it.r.weight*it.r.reps else 0.0 }
+        return java.text.DecimalFormat("#,##0.#####",java.text.DecimalFormatSymbols(Locale("ru"))).format(kg/1000)+" т"
+    }
     private fun historyScreen() {
-        summary?.let { body.addView(text(it,17,Palette.lime,true,0,0,0,16)) }
-        val sessions=db.history()
-        if(sessions.isEmpty()){card{caption("Тренировок ещё нет",16,Palette.text,true);caption("Завершённые занятия появятся здесь.",13,Palette.muted,false,0,5,0,0)};return}
-        sessions.forEach { s ->
-            val date=SimpleDateFormat("d MMM · HH:mm",Locale("ru")).format(Date(s.startedAt))
-            val count=db.readableDatabase.rawQuery("SELECT COUNT(*) FROM set_logs WHERE session_id=?",arrayOf(s.id.toString())).use {
-                it.moveToFirst()
-                it.getInt(0)
+        summary?.let { body.addView(text(it,17,Palette.lime,true,0,0,0,12)) }
+        val rows=db.results()
+        val byDate=rows.groupBy { date(it.time,"yyyy-MM-dd") }
+        val prefix=date(month.timeInMillis,"yyyy-MM")
+        val bar=row()
+        fun move(n:Int) { month.add(Calendar.MONTH,n);selectedDate="";summary=null;render() }
+        bar.addView(quiet("‹"){move(-1)}.apply { contentDescription="Предыдущий месяц" })
+        bar.addView(text(date(month.timeInMillis,"LLLL yyyy"),17,Palette.text,true).apply { gravity=Gravity.CENTER },share())
+        bar.addView(quiet("›"){move(1)}.apply { contentDescription="Следующий месяц" })
+        body.addView(bar)
+        val panel=column()
+        val offset=(month.get(Calendar.DAY_OF_WEEK)+5)%7
+        val n=month.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val header=row()
+        days.forEach { header.addView(text(it,13,Palette.muted).apply { gravity=Gravity.CENTER },share()) }
+        panel.addView(header)
+        val counts=byDate.filterKeys { it.startsWith(prefix) }
+        val peak=counts.values.maxOfOrNull { it.size } ?: 1
+        repeat((offset+n+6)/7) { w ->
+            val week=row()
+            repeat(7) { d ->
+                val num=w*7+d-offset+1
+                if(num !in 1..n) week.addView(View(this),share())
+                else {
+                    val key="$prefix-${num.toString().padStart(2,'0')}"
+                    val count=counts[key]?.size ?: 0
+                    val bg=when {
+                        count==0 -> Palette.surface
+                        count*2<peak -> 0xFF91B931.toInt()
+                        else -> Palette.lime
+                    }
+                    val cell=button(num.toString(),bg,if(count>0)Palette.bg else Palette.muted) {
+                        selectedDate=key;render()
+                    }.apply {
+                        setPadding(0,0,0,0);textSize=14f
+                        background=shape(bg,if(key==selectedDate)Palette.blue else bg,10)
+                        isSelected=key==selectedDate
+                        contentDescription="$key · подходы $count"
+                        if(count>0) typeface=Typeface.DEFAULT_BOLD
+                    }
+                    week.addView(cell,share().apply { setMargins(dp(1),dp(1),dp(1),dp(1)) })
+                }
             }
-            card { caption("${days[s.day]} · $date",15,Palette.text,true);caption("Подходы · $count · ${if(s.finishedAt>0) "Время · "+String.format(Locale.US,"%02d:%02d",(s.finishedAt-s.startedAt)/60000,(s.finishedAt-s.startedAt)/1000%60) else "Не завершено"}",12,if(s.finishedAt>0) Palette.blue else Palette.amber,false,0,5,0,0);if(s.finishedAt==0L)addView(actionButton("Продолжить",Palette.lime){selectedDay=s.day;renderWorkout(s.id)}) }
+            panel.addView(week)
         }
+        body.addView(panel)
+        body.addView(text("Дней с тренировками · ${counts.size}\nЯрче — больше подходов",14,Palette.muted,false,0,8,0,16))
+        if(selectedDate.isNotEmpty()) {
+            val detail=counts[selectedDate].orEmpty()
+            card {
+                caption("${selectedDate.takeLast(2)} · ${tons(detail)}",17,Palette.text,true)
+                if(detail.isEmpty()) caption("Нет записанных подходов",14,Palette.muted)
+                detail.groupBy { it.session }.values.forEach { group ->
+                    val start=group.first()
+                    caption(date(start.time,"HH:mm")+" · "+((start.end-start.time)/60000)+" мин",14,Palette.lime,false,0,12)
+                    group.forEach { a -> caption("${a.title} · ${formatSet(a.kind,a.r)}",15,Palette.text,false,0,6) }
+                }
+            }
+        }
+        db.history().filter { it.finishedAt==0L && date(it.startedAt,"yyyy-MM")==prefix }.forEach { s ->
+            body.addView(quiet("Продолжить · ${date(s.startedAt,"d MMM HH:mm")}"){
+                selectedDay=s.day;focusId=0;renderWorkout(s.id)
+            })
+        }
+        val choices=rows.filter { it.kind!="unknown" }.groupBy { it.title to it.kind }
+        if(choices.isEmpty()) {
+            body.addView(text("После первой тренировки здесь появится график.",15,Palette.muted))
+            return
+        }
+        heading("Динамика")
+        val keys=choices.keys.toList()
+        val key=chartKey?.takeIf { it in keys } ?: keys.first()
+        body.addView(quiet("${key.first}  ⌄"){
+            AlertDialog.Builder(this).setItems(keys.map { it.first+" · "+typeNames[typeIds.indexOf(it.second)] }.toTypedArray()){_,i->
+                chartKey=keys[i];val y=scroll.scrollY;render();scroll.post { scroll.scrollTo(0,y) }
+            }.show()
+        })
+        val series=choices.getValue(key).groupBy { it.session }.values.map { group ->
+            group.first().time to group.maxOf { a -> when(key.second) {
+                "weight" -> a.r.weight
+                "bodyweight" -> a.r.reps.toDouble()
+                "timed" -> a.r.duration.toDouble()
+                "cardio_time" -> a.r.duration/60.0
+                else -> a.r.distance
+            } }
+        }.takeLast(12)
+        val unit=when(key.second){"weight"->"кг";"bodyweight"->"повт.";"timed"->"с";"cardio_time"->"мин";else->"км"}
+        val peakValue=series.maxOf { it.second }.coerceAtLeast(.01)
+        card {
+            caption("Максимум за занятие · $unit",16,Palette.text,true)
+            caption("Последние занятия за всё время",13,Palette.muted,false,0,4,0,8)
+            series.forEach { (time,value) ->
+                val line=row()
+                line.addView(text(date(time,"dd.MM"),14,Palette.muted,false,0,6,8,6))
+                val track=android.widget.FrameLayout(this@MainActivity)
+                val fill=View(this@MainActivity).apply { background=shape(Palette.lime,Palette.lime,5) }
+                track.addView(fill,0,dp(10))
+                track.addOnLayoutChangeListener { _,l,_,r,_,_,_,_,_ ->
+                    val width=((r-l)*value/peakValue).toInt()
+                    if(fill.layoutParams.width!=width) fill.layoutParams=fill.layoutParams.apply { this.width=width }
+                }
+                line.addView(track,share())
+                line.addView(text(value.clean(),14,Palette.text,true,8))
+                addView(line)
+            }
+        }
+    }
+    private fun profile() {
+        val rows=db.results()
+        body.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_tanker);contentDescription="Танкер"
+        },-1,dp(128))
+        card {
+            caption("Поднято за всё время",16,Palette.muted)
+            caption(tons(rows),if(compact)30 else 40,Palette.lime,true)
+            caption("В этом месяце · ${tons(rows.filter { date(it.time,"yyyy-MM")==date(System.currentTimeMillis(),"yyyy-MM") })}",16,Palette.muted)
+            caption("Тренировок · ${rows.distinctBy { it.session }.size}",17,Palette.text,true,0,8)
+            caption("Вес × повторы в завершённых тренировках. Указывай общий вес снаряда.",14,Palette.muted,false,0,8)
+        }
+        body.addView(quiet("Настройки"){ currentTab="settings";render() })
     }
     private fun settingsScreen() {
         card {
@@ -483,30 +735,94 @@ class MainActivity : Activity() {
     private val typeNames=listOf("С весом","Собственный вес","На время","Кардио · время","Кардио · дистанция")
     private val typeIds=listOf("weight","bodyweight","timed","cardio_time","cardio_distance")
     private fun exerciseForm(day:Int,existing:Exercise?) {
-        var type=existing?.type?:"weight"
-        val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(4),dp(20),0)}
-        val sc=ScrollView(this);val fields=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};sc.addView(fields);box.addView(sc,LinearLayout.LayoutParams(-1,-2))
-        fun input(label:String,value:String,decimal:Boolean=false):EditText {fields.addView(TextView(this).apply{text=label;textSize=12f;setTextColor(Palette.muted);setPadding(0,dp(7),0,0)});return EditText(this).apply{setText(value);setTextColor(Palette.text);setHintTextColor(Palette.muted);inputType=InputType.TYPE_CLASS_NUMBER or (if(decimal)InputType.TYPE_NUMBER_FLAG_DECIMAL else 0);setSingleLine(true);fields.addView(this)} }
-        val name=input("Название",existing?.name?:"").apply { inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES };fields.addView(TextView(this).apply{text="Тип упражнения";textSize=12f;setTextColor(Palette.muted);setPadding(0,dp(8),0,0)})
-        lateinit var refresh:()->Unit;lateinit var typeButton:Button;typeButton=button(typeNames[typeIds.indexOf(type).coerceAtLeast(0)],Palette.raised,Palette.text){AlertDialog.Builder(this).setTitle("Тип нагрузки").setItems(typeNames.toTypedArray()){_,i->type=typeIds[i];typeButtonText(typeButton,typeNames[i]);refresh()}.show().styleDialog()};fields.addView(typeButton)
-        val sets=input("Подходы",(existing?.sets?:3).toString());val reps=input("Повторы",(existing?.reps?:8).toString());val weight=input("Вес, кг",(existing?.weight?:20.0).clean(),true);val duration=input("Время, секунд для таймера / минут для кардио",(existing?.duration?:30).toString());val distance=input("Дистанция, км",(existing?.distance?:5.0).clean(),true);val rest=input("Отдых, секунд",(existing?.rest?:90).toString());val progress=input("Шаг прогрессии, %",(existing?.progress?:5.0).clean(),true)
-        refresh = {
-            fun show(field:EditText,visible:Boolean) {
-                field.visibility=if(visible) View.VISIBLE else View.GONE
-                fields.getChildAt(fields.indexOfChild(field)-1).visibility=field.visibility
-            }
-            show(weight,type=="weight")
-            show(reps,type=="weight"||type=="bodyweight")
-            show(duration,type=="timed"||type.startsWith("cardio"))
-            show(distance,type=="cardio_distance")
-            (fields.getChildAt(fields.indexOfChild(duration)-1) as TextView).text=if(type=="timed") "Время, с" else "Время, мин"
+        val templates=listOf("Жим лёжа","Приседания","Становая тяга","Тяга верхнего блока","Подтягивания","Планка","Бег","Велосипед")
+        val base=existing ?: Exercise(0,day,"Жим лёжа","weight",3,8,10.0,30,1.0,90,5.0,"weight")
+        var title=base.name
+        var type=base.type
+        var rest=base.rest
+        var percent=base.progress
+        val rows=db.targets(base).toMutableList()
+        val panel=column()
+        val name=quiet(title){}
+        lateinit var selectType:(Int)->Unit
+        name.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Упражнение").setItems((templates+"Своё название").toTypedArray()){_,n->
+                if(n<templates.size) {
+                    title=templates[n];name.text=title
+                    if(existing==null) {
+                        val index=when(n){4->1;5->2;6,7->3;else->0}
+                        selectType(index)
+                    }
+                } else {
+                    val input=EditText(this).apply { hint="Название";setSingleLine();if(existing!=null)setText(title) }
+                    AlertDialog.Builder(this).setView(input).setPositiveButton("Готово"){_,_->
+                        input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { title=it;name.text=title }
+                    }.setNegativeButton("Отмена",null).show()
+                }
+            }.show().styleDialog()
         }
-        refresh()
-        AlertDialog.Builder(this).setTitle(if(existing==null)"Новое упражнение" else "Изменить упражнение").setView(box).setNegativeButton("Отмена",null).setPositiveButton("Сохранить"){_,_->
-            val title=name.text.toString().trim();if(title.isNotEmpty()){val metric=when(type){"weight"->"weight";"bodyweight"->"reps";"timed","cardio_time"->"duration";else->"distance"};db.saveExercise(Exercise(existing?.id?:0,day,title,type,(sets.text.toString().toIntOrNull()?:3).coerceAtLeast(1),(reps.text.toString().toIntOrNull()?:8).coerceAtLeast(1),weight.text.toString().replace(',','.').toDoubleOrNull()?:20.0,(duration.text.toString().toIntOrNull()?:30).coerceAtLeast(1),distance.text.toString().replace(',','.').toDoubleOrNull()?:5.0,(rest.text.toString().toIntOrNull()?:90).coerceAtLeast(0),(progress.text.toString().replace(',','.').toDoubleOrNull()?:5.0).coerceAtLeast(0.0),metric));render();editDay(day)}
-        }.show().styleDialog()
+        panel.addView(name)
+        val fields=column()
+        var separate=rows.map { it.copy(setIndex=0) }.distinct().size>1
+        fun rebuild() {
+            fields.removeAllViews()
+            fields.stepper("Подходы",rows.size.toDouble(),1.0,1.0,max(100,rows.size).toDouble()) {
+                val size=it.toInt()
+                if(size!=rows.size) {
+                    while(rows.size<size) rows.add(rows.last().copy(setIndex=rows.size+1))
+                    while(rows.size>size) rows.removeAt(rows.lastIndex)
+                    rebuild()
+                }
+            }
+            if(rows.size>1) fields.addView(quiet(if(separate)"Повторить первый во всех" else "Настроить по подходам"){
+                separate=!separate
+                if(!separate) rows.indices.forEach { rows[it]=rows.first().copy(setIndex=it+1) }
+                rebuild()
+            })
+            if(rows.size>1 && type in listOf("weight","cardio_time","timed")) {
+                val label=when(type) {
+                    "weight" -> "+${plate.clean()} кг"
+                    "timed" -> "+5 с"
+                    else -> "+1 мин"
+                }
+                fields.addView(quiet("Лесенка · $label") {
+                    val first=rows.first()
+                    rows.indices.forEach { i ->
+                        val r=rows[i]
+                        rows[i]=if(type=="weight") r.copy(weight=first.weight+plate*i)
+                            else r.copy(duration=first.duration+i*(if(type=="timed")5 else 1))
+                    }
+                    separate=true
+                    rebuild()
+                })
+            }
+            for(i in 0 until (if(separate)rows.size else 1)) {
+                if(separate) fields.caption("Подход ${i+1}",17,Palette.text,true,0,16)
+                fields.parameters(type,rows[i]) { value ->
+                    if(separate) rows[i]=value
+                    else rows.indices.forEach { rows[it]=value.copy(setIndex=it+1) }
+                }
+            }
+        }
+        val kind=quiet(typeNames[typeIds.indexOf(type)]){}
+        selectType={ i ->
+            type=typeIds[i];kind.text=typeNames[i]
+            rebuild()
+        }
+        kind.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Тип нагрузки").setItems(typeNames.toTypedArray()){_,i->selectType(i)}.show()
+        }
+        panel.addView(kind)
+        panel.addView(fields)
+        rebuild()
+        panel.stepper("Отдых, с",rest.toDouble(),15.0,0.0){rest=it.toInt()}
+        panel.stepper("Прогрессия, %",percent,0.5,0.5){percent=it}
+        sheet(if(existing==null)"Новое упражнение" else "План упражнения",panel,"Сохранить") {
+            val metric=when(type){"weight"->"weight";"bodyweight"->"reps";"cardio_distance"->"distance";else->"duration"}
+            db.savePlan(base.copy(name=title,type=type,rest=rest,progress=percent,progressMetric=metric),rows)
+            render()
+        }
     }
-    private fun typeButtonText(button:Button,name:String){button.text=name}
     private fun actionButton(label:String,color:Int,action:()->Unit):Button=button(label,color,Palette.bg,action).apply{minHeight=dp(56);textSize=17f;typeface=Typeface.create("sans-serif-medium",0)}
     private fun button(label:String,color:Int,textColor:Int,action:()->Unit):Button=Button(this).apply{text=label;setTextColor(textColor);textSize=16f;isAllCaps=false;minHeight=dp(48);minWidth=dp(44);background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33AAAAAA),shape(color,color,24),null);setPadding(dp(8),0,dp(8),0);setOnClickListener{action()} }
     private fun text(value:String,size:Int,color:Int,bold:Boolean=false,l:Int=0,t:Int=0,r:Int=0,b:Int=0):TextView=TextView(this).apply{text=value;textSize=size.toFloat();setTextColor(color);if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);setPadding(dp(l),dp(t),dp(r),dp(b));includeFontPadding=true}
@@ -516,8 +832,23 @@ class MainActivity : Activity() {
     private fun card(content:LinearLayout.()->Unit) {val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(Palette.surface,Palette.surface,24);content()};val lp=LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)};body.addView(panel,lp)}
     private fun shape(color:Int,stroke:Int,radius:Int):GradientDrawable=GradientDrawable().apply{setColor(color);setCornerRadius(dp(radius).toFloat());if(stroke!=color)setStroke(dp(1),stroke)}
     private fun typeColor(type:String)=when(type){"weight","bodyweight"->Palette.lime;"timed"->Palette.amber;else->Palette.blue}
-    private fun exerciseSummary(e:Exercise)=when(e.type){"weight"->"Силовое · ${e.sets} × ${e.reps} · ${e.weight.clean()} кг";"bodyweight"->"Собственный вес · ${e.sets} × ${e.reps}";"timed"->"На время · ${e.sets} × ${e.duration} сек";"cardio_time"->"Кардио · ${e.duration} мин";else->"Кардио · ${e.distance.clean()} км · ${e.duration} мин"}
-    private fun loggedSummary(e:Exercise,l:SetLog)=when(e.type){"weight"->"${l.reps} повторов × ${l.weight.clean()} кг";"bodyweight"->"${l.reps} повторов";"timed"->"${l.duration} сек";"cardio_time"->"${l.duration/60} мин";else->"${l.distance.clean()} км · ${l.duration/60} мин"}
+    private fun exerciseSummary(e:Exercise):String {
+        val rows=db.targets(e)
+        if(e.type=="weight" && rows.map { it.reps }.distinct().size==1 && rows.map { it.weight }.distinct().size>1) {
+            return rows.joinToString(" → ") { it.weight.clean() }+" кг · по ${e.reps} повт."
+        }
+        val goals=rows.map { loggedSummary(e,actual(e.type,it)) }
+        return if(goals.distinct().size==1) "${e.sets} × ${goals.first()}" else goals.joinToString("  →  ")
+    }
+    private fun loggedSummary(e:Exercise,l:SetLog)=formatSet(e.type,l)
+    private fun formatSet(kind:String,l:SetLog)=when(kind){
+        "weight"->"${l.reps} повт. × ${l.weight.clean()} кг"
+        "bodyweight"->"${l.reps} повт."
+        "timed"->"${l.duration} с"
+        "cardio_time"->"${l.duration/60} мин"
+        "cardio_distance"->"${l.distance.clean()} км · ${l.duration/60} мин"
+        else->"№${l.setIndex} · ${l.reps} × ${l.weight.clean()} кг · ${l.duration} с · ${l.distance.clean()} км"
+    }
     private fun dp(value:Int)= (value*resources.displayMetrics.density).toInt()
     private fun Double.clean()=if(this%1.0==0.0)String.format(Locale.US,"%.0f",this) else String.format(Locale.US,"%.2f",this).trimEnd('0').trimEnd('.')
     private fun dateKey()=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
