@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.text.InputType
@@ -20,6 +21,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.Chronometer
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -207,6 +209,11 @@ private class TrainingDb(context: Context) : SQLiteOpenHelper(context, "kilotonn
             return session
         } finally { db.endTransaction() }
     }
+    fun sessionStart(id:Long):Long =
+        readableDatabase.rawQuery("SELECT started_at FROM sessions WHERE id=?",arrayOf(id.toString())).use {
+            check(it.moveToFirst())
+            it.getLong(0)
+        }
     fun activeSession(day: Int): Long? {
         val c = readableDatabase.rawQuery("SELECT id FROM sessions WHERE day=? AND finished_at=0 ORDER BY id DESC LIMIT 1", arrayOf(day.toString()))
         c.use { return if(it.moveToFirst()) it.getLong(0) else null }
@@ -282,7 +289,7 @@ class MainActivity : Activity() {
 
     private inner class Countdown : View(this@MainActivity) {
         private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color=Palette.amber
+            color=Palette.bg
             typeface=Typeface.MONOSPACE
             textAlign=android.graphics.Paint.Align.CENTER
         }
@@ -301,25 +308,50 @@ class MainActivity : Activity() {
             val fm=paint.fontMetrics
             canvas.drawText(digits,w/2,(height-dp(6)-fm.ascent-fm.descent)/2,paint)
             val h=dp(4).toFloat()
-            paint.color=0xFF574125.toInt()
+            paint.color=0x33000000
             canvas.drawRoundRect(0f,height-h,w,height.toFloat(),h,h,paint)
-            paint.color=Palette.amber
+            paint.color=Palette.bg
             canvas.drawRoundRect(0f,height-h,w*fraction,height.toFloat(),h,h,paint)
         }
+    }
+
+    private fun attachTimer(strip:LinearLayout) {
+        timerStrip?.let { root.removeView(it) }
+        timerStrip=strip
+        root.addView(strip,0,LinearLayout.LayoutParams(-1,-2))
+    }
+
+    private fun showWorkoutTime(session:Long) {
+        val elapsed=(System.currentTimeMillis()-db.sessionStart(session)).coerceAtLeast(0L)
+        val strip=column().apply {
+            gravity=Gravity.CENTER
+            setBackgroundColor(Palette.lime)
+            setPadding(dp(10),dp(2),dp(10),dp(2))
+            addView(text("Тренировка",12,Palette.bg,true))
+            addView(Chronometer(this@MainActivity).apply {
+                gravity=Gravity.CENTER
+                typeface=Typeface.MONOSPACE
+                setTextColor(Palette.bg)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,26f)
+                base=SystemClock.elapsedRealtime()-elapsed
+                start()
+            },-1,dp(36))
+        }
+        attachTimer(strip)
     }
 
     private fun showRest() {
         val strip=row().apply {
             gap(6)
-            background=shape(0xFF231C11.toInt(),0xFF48381F.toInt(),22)
-            setPadding(dp(10),dp(6),dp(8),dp(6))
+            setBackgroundColor(Palette.amber)
+            setPadding(dp(10),dp(2),dp(8),dp(2))
         }
         val clock=column()
-        clock.addView(text("Отдых",12,Palette.amber,true).apply { gravity=Gravity.CENTER })
+        clock.addView(text("Отдых",12,Palette.bg,true).apply { gravity=Gravity.CENTER })
         countdown=Countdown().also { clock.addView(it,-1,dp(36)) }
         strip.addView(clock,share())
         fun control(label:String,description:String,action:()->Unit) {
-            strip.addView(button(label,0xFF413322.toInt(),Palette.amber,action).apply {
+            strip.addView(button(label,Color.TRANSPARENT,Palette.bg,action).apply {
                 contentDescription=description
                 setPadding(0,0,0,0)
                 setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,18f)
@@ -328,11 +360,7 @@ class MainActivity : Activity() {
         control("−15","Уменьшить отдых на 15 секунд"){adjustRest(-15)}
         control("+15","Добавить 15 секунд отдыха"){adjustRest(15)}
         control("×","Пропустить отдых"){stopRest()}
-        root.addView(strip,0,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(12),dp(8),dp(12),0) })
-        timerStrip=strip
-        strip.alpha=0f
-        strip.translationY=-dp(12).toFloat()
-        strip.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        attachTimer(strip)
         handler.removeCallbacks(timerTick)
         timerTick.run()
     }
@@ -480,7 +508,7 @@ class MainActivity : Activity() {
         bar.addView(quiet(if(compact || resources.configuration.fontScale>1.15f)"Готово" else "Завершить"){ finishWorkout(session,count,total) },share())
         body.addView(bar)
         val resting=timerEnd()>System.currentTimeMillis() && db.setting("timer_session","")=="$session"
-        if(resting) showRest()
+        if(resting) showRest() else showWorkoutTime(session)
         heading(weekdays[selectedDay])
         body.addView(text("Выполнено · $count из $total",15,Palette.muted,false,0,0,0,12))
         plan.forEach { (e,targets) ->
@@ -534,11 +562,12 @@ class MainActivity : Activity() {
         renderWorkout(session)
     }
     private fun stopRest() {
-        timerStrip?.let { root.removeView(it) }
-        timerStrip=null
-        countdown=null
         db.setSetting("timer_end","0")
         handler.removeCallbacks(timerTick)
+        if(countdown!=null) {
+            countdown=null
+            selectedSession?.let { showWorkoutTime(it) }
+        }
     }
     private fun finishWorkout(id:Long,count:Int,total:Int) {
         AlertDialog.Builder(this).setTitle("Завершить тренировку?").setMessage("Подходы · $count из $total")
